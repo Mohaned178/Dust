@@ -154,6 +154,9 @@ export interface FileRemovalReport {
   recycledBytes: number;
   deletedItems: number;
   recycledItems: number;
+  /** Review and user-data folders moved to the holding area (undoable) instead of the Recycle Bin. */
+  heldItems: number;
+  heldBytes: number;
   alreadyGone: number;
   skippedLocked: number;
   errors: DeleteError[];
@@ -187,4 +190,6 @@ export interface RemovalReport {
   elevation: 'none' | 'elevated';
   degraded: boolean;
   journalPath: string;
+  /** Holding session that Undo restores, or null when nothing was held. */
+  holdSessionId: string | null;
 }

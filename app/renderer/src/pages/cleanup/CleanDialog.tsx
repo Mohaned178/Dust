@@ -22,7 +22,7 @@ import {
   resultStatusText,
 } from '../../lib/clean';
 import { categoryName } from '../../lib/categories';
-import { formatBytes, formatCount, formatDay } from '../../lib/format';
+import { formatBytes, formatCount } from '../../lib/format';
 import { useCleanStore } from '../../stores/clean';
 import { useCleanupStore } from '../../stores/cleanup';
 import { useDashboardStore } from '../../stores/dashboard';
@@ -40,6 +40,7 @@ import { Notice } from '../../ui/Notice';
 import { ProgressBar } from '../../ui/ProgressBar';
 import { Skeleton } from '../../ui/Skeleton';
 import { UsageBar } from '../../ui/UsageBar';
+import { HeldSection } from '../../app/HeldSection';
 import { refreshAfterClean } from './refresh';
 
 export interface CleanDialogProps {
@@ -190,89 +191,6 @@ function DriveLine({ label, use }: { label: string; use: DriveUse }) {
   );
 }
 
-type HeldStep =
-  | { kind: 'idle' }
-  | { kind: 'working' }
-  | { kind: 'undone'; restored: number; conflicts: number; failed: number }
-  | { kind: 'emptied'; freedBytes: number; failed: number }
-  | { kind: 'error'; message: string };
-
-/** What the clean moved to the holding area, with Undo and Empty now. */
-function HeldSection({ report }: { report: CleanReport }) {
-  const api = useApi();
-  const holding = useHoldingStore((state) => state.state);
-  const [step, setStep] = useState<HeldStep>({ kind: 'idle' });
-  const sessionId = report.holdSessionId!;
-  const expiresAt = holding?.sessions.find((session) => session.id === sessionId)?.expiresAt ?? null;
-
-  const undo = async () => {
-    setStep({ kind: 'working' });
-    try {
-      const result = await api.undoHolding(sessionId);
-      setStep({ kind: 'undone', restored: result.restored, conflicts: result.conflicts.length, failed: result.failed });
-    } catch {
-      setStep({
-        kind: 'error',
-        message: 'Dust could not undo the clean. The items are still kept, so you can try again.',
-      });
-    }
-    void refreshHolding(api);
-  };
-
-  const empty = async () => {
-    setStep({ kind: 'working' });
-    try {
-      const result = await api.emptyHolding(sessionId);
-      setStep({ kind: 'emptied', freedBytes: result.freedBytes, failed: result.failed });
-      await refreshAfterClean(api, report.root);
-    } catch {
-      setStep({ kind: 'error', message: 'Dust could not free that space. The items are still kept.' });
-    }
-    void refreshHolding(api);
-  };
-
-  let text: string;
-  switch (step.kind) {
-    case 'undone':
-      text =
-        step.restored === 0
-          ? 'Nothing was restored.'
-          : `Restored ${formatCount(step.restored)} ${step.restored === 1 ? 'item' : 'items'} to where ${step.restored === 1 ? 'it was' : 'they were'}. Scan again to see ${step.restored === 1 ? 'it' : 'them'} in Clean up.`;
-      if (step.conflicts > 0)
-        text += ` ${formatCount(step.conflicts)} stayed kept because something new is in their place.`;
-      if (step.failed > 0) text += ` ${formatCount(step.failed)} could not be moved back and stay kept.`;
-      break;
-    case 'emptied':
-      text = `${formatBytes(step.freedBytes)} freed.`;
-      if (step.failed > 0) text += ` ${formatCount(step.failed)} items are in use and stay kept for now.`;
-      break;
-    case 'error':
-      text = step.message;
-      break;
-    default:
-      text = `${formatBytes(report.heldBytes)} is kept ${expiresAt === null ? 'for a few days' : `until ${formatDay(expiresAt)}`} so you can undo this clean. That space is freed then, or now if you empty it.`;
-  }
-
-  const finished = step.kind === 'undone' || step.kind === 'emptied';
-  return (
-    <section aria-label="Kept for undo" className="flex flex-col gap-2 rounded-control bg-canvas p-3">
-      <p className="text-body" role="status">
-        {text}
-      </p>
-      {finished ? null : (
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" loading={step.kind === 'working'} onClick={() => void undo()}>
-            Undo
-          </Button>
-          <Button variant="secondary" disabled={step.kind === 'working'} onClick={() => void empty()}>
-            Empty now
-          </Button>
-        </div>
-      )}
-    </section>
-  );
-}
-
 function Summary({
   preview,
   report,
@@ -284,6 +202,7 @@ function Summary({
   drive: DriveChange;
   onRelaunch: () => void;
 }) {
+  const api = useApi();
   const adminPaths = new Set(preview.items.filter((item) => item.adminRequired).map((item) => item.path));
   const problems = report.items.filter((item) => item.status === 'failed' || item.status === 'partial');
   const needsAdmin = problems.some((item) => adminPaths.has(item.path));
@@ -296,7 +215,14 @@ function Summary({
           <p className="text-body text-ink-2">freed</p>
         </div>
       </div>
-      {report.heldBytes > 0 && report.holdSessionId !== null ? <HeldSection report={report} /> : null}
+      {report.heldBytes > 0 && report.holdSessionId !== null ? (
+        <HeldSection
+          sessionId={report.holdSessionId}
+          heldBytes={report.heldBytes}
+          what="this clean"
+          onEmptied={() => refreshAfterClean(api, report.root)}
+        />
+      ) : null}
       {drive.before !== null || drive.after !== null ? (
         <div className="flex flex-col gap-3">
           {drive.before !== null ? <DriveLine label="Before" use={drive.before} /> : null}

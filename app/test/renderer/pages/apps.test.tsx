@@ -309,6 +309,36 @@ describe('Uninstall wizard', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('keeps review leftovers for undo and restores them from the summary', async () => {
+    const undoHolding = vi.fn<DustApi['undoHolding']>(async () => ({
+      ok: true,
+      restored: 1,
+      conflicts: [],
+      failed: 0,
+    }));
+    const api = wizardApi({
+      executeUninstall: async () => ({
+        ok: true,
+        report: makeRemovalReport({
+          files: { ...makeRemovalReport().files, deletedItems: 1, deletedBytes: MB, heldItems: 1, heldBytes: 2 * MB },
+          holdSessionId: 'plan-1',
+        }),
+      }),
+      undoHolding,
+    });
+    const { user, dialog } = await startWizard(api);
+    await user.click(within(dialog).getByRole('button', { name: 'Uninstall' }));
+    await within(dialog).findByText(/Spotify left these behind/);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove 1.0 MB' }));
+
+    expect(await within(dialog).findByText(/2\.0 MB is kept .* so you can undo the removal/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Undo' }));
+    expect(undoHolding).toHaveBeenCalledWith('plan-1');
+    expect(
+      await within(dialog).findByText(/Restored 1 item .* Spotify itself stays uninstalled\./),
+    ).toBeInTheDocument();
+  });
+
   it('selects and clears each group on its own, and includes user data only when ticked', async () => {
     const executeUninstall = vi.fn<DustApi['executeUninstall']>(async () => ({
       ok: true,

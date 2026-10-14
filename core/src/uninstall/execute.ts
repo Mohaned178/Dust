@@ -3,6 +3,7 @@ import { lstatSync, rmdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { deletePathTree } from '../cleaner/executor';
 import { stageManyToRecycleBin, stageToRecycleBin } from '../cleaner/recycle';
+import type { HoldingStore } from '../cleaner/holding';
 import { createRegistryBackup, fullRegistryPath } from './backup';
 import type { BackupResult } from './backup';
 import type { Journal } from './journal';
@@ -44,7 +45,7 @@ export type UninstallerRunner = (input: UninstallerRunInput) => Promise<Uninstal
 export type FileRemoveMode = 'delete' | 'recycle';
 
 export interface FileRemoveOutcome {
-  status: 'deleted' | 'recycled' | 'already-gone' | 'partial' | 'failed' | 'kept' | 'skipped-locked';
+  status: 'deleted' | 'recycled' | 'held' | 'already-gone' | 'partial' | 'failed' | 'kept' | 'skipped-locked';
   bytes: number;
   skippedLocked: number;
   code?: string;
@@ -79,6 +80,11 @@ export interface RemovalExecutionDeps {
   checkAppKeyPresent?: () => Promise<boolean>;
   waitForRemoval?: (options: { check: () => Promise<boolean>; shouldStop: () => boolean }) => Promise<VerifyResult>;
   removeFile?: FileRemover;
+  /**
+   * When set, items that would go to the Recycle Bin (review grade, user data) are moved here instead, under the
+   * plan id, so the uninstall can be undone. A failed move keeps the item; it never falls back to a delete.
+   */
+  holding?: HoldingStore;
   deleteRegistryKey?: (fullKeyPath: string) => Promise<boolean>;
   startup?: StartupActions;
   shouldStopWaiting?: () => boolean;
@@ -192,6 +198,22 @@ export function defaultFileRemover(): FileRemover {
         };
     }
   };
+}
+
+function holdLeftover(
+  holding: HoldingStore,
+  sessionId: string,
+  action: { path: string; bytes: number },
+): FileRemoveOutcome {
+  let result;
+  try {
+    result = holding.hold(sessionId, action.path, action.bytes);
+  } catch {
+    return { status: 'kept', bytes: 0, skippedLocked: 0, code: 'HOLD-FAILED' };
+  }
+  if (result.status === 'held') return { status: 'held', bytes: action.bytes, skippedLocked: 0 };
+  if (result.status === 'already-gone') return { status: 'already-gone', bytes: 0, skippedLocked: 0 };
+  return { status: 'kept', bytes: 0, skippedLocked: 0, code: result.code ?? 'HOLD-FAILED' };
 }
 
 function codeOf(error: unknown): string {
@@ -352,6 +374,8 @@ export async function executeRemoval(
     recycledBytes: 0,
     deletedItems: 0,
     recycledItems: 0,
+    heldItems: 0,
+    heldBytes: 0,
     alreadyGone: 0,
     skippedLocked: 0,
     errors: [],
@@ -490,6 +514,7 @@ export async function executeRemoval(
       id: string;
       path: string;
       mode: FileRemoveMode;
+      bytes: number;
     }
     const planned: PlannedRemoval[] = [];
 
@@ -516,7 +541,7 @@ export async function executeRemoval(
         emit({ type: 'item', itemId: item.id, status: 'kept', bytes: 0 });
         continue;
       }
-      planned.push({ id: item.id, path: target.path, mode });
+      planned.push({ id: item.id, path: target.path, mode, bytes: item.bytes ?? 0 });
     }
 
     const injectedRemover = deps.removeFile;
@@ -531,6 +556,7 @@ export async function executeRemoval(
       }
       const precheck = precheckRemovable(action.path);
       if (precheck !== null) outcomes.set(action.path, precheck);
+      else if (deps.holding !== undefined) outcomes.set(action.path, holdLeftover(deps.holding, plan.id, action));
       else recycleTargets.push(action.path);
     }
 
@@ -563,6 +589,10 @@ export async function executeRemoval(
           filesReport.recycledItems += 1;
           filesReport.recycledBytes += outcome.bytes;
           break;
+        case 'held':
+          filesReport.heldItems += 1;
+          filesReport.heldBytes += outcome.bytes;
+          break;
         case 'already-gone':
           filesReport.alreadyGone += 1;
           break;
@@ -589,7 +619,7 @@ export async function executeRemoval(
       planned
         .filter((action) => {
           const status = outcomes.get(action.path)?.status;
-          return status === 'deleted' || status === 'recycled' || status === 'already-gone';
+          return status === 'deleted' || status === 'recycled' || status === 'held' || status === 'already-gone';
         })
         .map((action) => action.id),
     );
@@ -611,6 +641,7 @@ export async function executeRemoval(
     deps.journal.append('files', {
       deleted: filesReport.deletedItems,
       recycled: filesReport.recycledItems,
+      held: filesReport.heldItems,
       locked: filesReport.skippedLocked,
       errors: filesReport.errors.length,
     });
@@ -693,7 +724,7 @@ export async function executeRemoval(
     stoppedForUninstaller ||
     (uninstallerReport.ran && !uninstallerReport.verifiedGone);
   const removedSomething =
-    filesReport.deletedItems + filesReport.recycledItems > 0 ||
+    filesReport.deletedItems + filesReport.recycledItems + filesReport.heldItems > 0 ||
     registryDeleted.length > 0 ||
     startupReport.disabled.length + startupReport.purgedEnvelopes.length > 0 ||
     uninstallerReport.verifiedGone;
@@ -723,6 +754,7 @@ export async function executeRemoval(
       elevation: request.elevated ? 'elevated' : 'none',
       degraded,
       journalPath: deps.journalPath,
+      holdSessionId: filesReport.heldItems > 0 ? plan.id : null,
     };
   }
 

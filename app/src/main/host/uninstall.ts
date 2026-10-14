@@ -17,6 +17,7 @@ import {
 } from '@dust/core';
 import type {
   InstalledApp,
+  HoldingStore,
   InstalledAppsSnapshot,
   RemovalAppsOptions,
   RemovalEvent,
@@ -72,6 +73,8 @@ export interface UninstallServiceDeps {
   measureDirectory?: (path: string) => Promise<number | null>;
   /** Loads an icon file (.exe, .dll or .ico) as a data URL. */
   loadIcon?: (path: string) => Promise<string | null>;
+  /** Review and user-data leftovers are moved here (undoable) instead of the Recycle Bin. */
+  holding?: HoldingStore;
 }
 
 export interface UninstallService {
@@ -433,6 +436,7 @@ export function createUninstallService(deps: UninstallServiceDeps): UninstallSer
           journalPath: deps.journalPath,
           journal,
           now,
+          holding: deps.holding,
           startup: deps.startupActions,
           shouldStopWaiting: () => skipRequested,
           onEvent: (event) => emit(removalEventToIpc(request.jobId, event)),

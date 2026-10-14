@@ -63,7 +63,7 @@ describe('holding service', () => {
     });
   });
 
-  it('undoes and empties sessions', () => {
+  it('undoes and empties sessions', async () => {
     const restored = tree.file('docs/one.txt', '1');
     store.hold('s1', restored, 1);
     store.hold('s2', tree.file('docs/two.txt', '22'), 2);
@@ -71,7 +71,7 @@ describe('holding service', () => {
 
     expect(holding.undo('s1')).toEqual({ ok: true, restored: 1, conflicts: [], failed: 0 });
     expect(readFileSync(restored, 'utf8')).toBe('1');
-    expect(holding.empty(null)).toEqual({ ok: true, freedBytes: 2, failed: 0 });
+    expect(await holding.empty(null)).toEqual({ ok: true, freedBytes: 2, failed: 0 });
     expect(holding.state().totalBytes).toBe(0);
   });
 
@@ -87,13 +87,13 @@ describe('holding service', () => {
     expect(holding.setRetention(5).retentionDays).toBe(30);
   });
 
-  it('frees expired sessions and keeps recent ones during startup maintenance', () => {
+  it('frees expired sessions and keeps recent ones during startup maintenance', async () => {
     const old = tree.file('old.txt', 'old');
     store.hold('old', old, 3);
     clock += 4 * DAY_MS;
     store.hold('recent', tree.file('recent.txt', 'r'), 1);
 
-    service().maintain();
+    await service().maintain();
     expect(store.list().map((session) => session.id)).toEqual(['recent']);
     expect(existsSync(old)).toBe(false);
   });
@@ -140,24 +140,24 @@ describe('holding IPC', () => {
   const host = { onEvent: off, onUninstallEvent: off, onStartupEvent: off } as unknown as EngineHost;
   const shell = { revealPath: async () => {}, relaunchElevated: async () => {} };
 
-  it('passes valid arguments through and refuses the rest', () => {
+  it('passes valid arguments through and refuses the rest', async () => {
     const calls: unknown[][] = [];
     const holding = {
       state: () => ({ sessions: [], totalBytes: 0, retentionDays: 3, retentionChoices: [1, 3, 7, 30] }),
       undo: (id: string) => (calls.push(['undo', id]), { ok: true, restored: 1, conflicts: [], failed: 0 }),
-      empty: (id: string | null) => (calls.push(['empty', id]), { ok: true, freedBytes: 5, failed: 0 }),
+      empty: async (id: string | null) => (calls.push(['empty', id]), { ok: true, freedBytes: 5, failed: 0 }),
       setRetention: (days: number) => (
         calls.push(['retention', days]),
         { sessions: [], totalBytes: 0, retentionDays: days, retentionChoices: [1, 3, 7, 30] }
       ),
-      maintain: () => {},
+      maintain: async () => {},
     };
     const registrar = new Registrar();
     registerIpcHandlers(registrar, host, { send: () => {} }, shell, undefined, undefined, null, holding);
 
     expect(registrar.invoke(IPC.holdingUndo, 's1')).toMatchObject({ ok: true, restored: 1 });
     expect(registrar.invoke(IPC.holdingUndo, 42)).toEqual({ ok: false, restored: 0, conflicts: [], failed: 0 });
-    expect(registrar.invoke(IPC.holdingEmpty, null)).toMatchObject({ ok: true, freedBytes: 5 });
+    expect(await registrar.invoke(IPC.holdingEmpty, null)).toMatchObject({ ok: true, freedBytes: 5 });
     expect(registrar.invoke(IPC.holdingEmpty, { all: true })).toEqual({ ok: false, freedBytes: 0, failed: 0 });
     expect(registrar.invoke(IPC.holdingRetentionSet, 7)).toMatchObject({ retentionDays: 7 });
     expect(registrar.invoke(IPC.holdingRetentionSet, '7')).toMatchObject({ retentionDays: 3 });

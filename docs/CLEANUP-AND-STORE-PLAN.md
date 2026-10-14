@@ -4,9 +4,8 @@ Handoff file for releases 2.1 to 2.5. Read this first, then `git log -5` and `gi
 Written 2026-10-14 on branch `feat/ui-overhaul`, from an interview with the owner. It **supersedes workstreams 3, 3b, 5 and
 6** of `docs/ENHANCEMENT-PLAN.md` (developer, startup and PC health work); the rest of that plan still stands.
 
-**Status (2026-10-14):** workstreams 0 and 1 done (MFT baseline still needs an administrator shell; Deep Uninstall
-still recycles). Next: workstream 2 (Windows leftovers).
-Owner action: apply to SignPath (workstream 10a) now, because approval takes weeks and nothing else blocks on it.
+**Status (2026-10-14):** workstreams 0 and 1 done (the MFT baseline still needs an administrator shell). The
+owner implements the rest from workstream 2 on.
 
 ## Decisions (from the interview)
 
@@ -76,14 +75,14 @@ would hit.
       day choices and Empty now.
 - [x] Expired sessions are freed 5 s after start (`holding.maintain()`).
 - [x] `.dust-holding` is excluded from every scan. Held bytes leave their category totals right away.
-- [ ] Move Deep Uninstall's leftover files from the Recycle Bin to the holding area (it has its own journal and
-      execute path in `core/src/uninstall/execute.ts`).
-- [ ] Emptying runs on the main process, like cleaning already does; a multi-GB purge can pause the window for a
-      moment. Move delete work to a worker when the executor moves.
-- [ ] After an Undo the saved scan does not list the restored items until the next scan; the dialog says so.
+- [x] Deep Uninstall moves review and user-data leftovers to the holding area (session = plan id) instead of the
+      Recycle Bin; the summary offers Undo ("the app itself stays uninstalled"). A failed move keeps the item.
+- [x] Emptying is asynchronous (`deletePathTreeAsync`: same rules, links refused and never followed), so a multi-GB
+      purge does not block the window. Undo waits while the same session is being emptied.
+- [x] After an Undo the saved scan lists the restored items only after the next scan; the summary says so.
 
 **Done when:** clean → Undo restores files byte-identical (core tests); purge after the retention period; a crash
-mid-move is recovered on next start. **Met** for Clean up and Developer; Deep Uninstall still to move.
+mid-move is recovered on next start. **Met** for Clean up, Developer and Deep Uninstall.
 
 ## 2. Windows leftovers (new category)
 
@@ -384,7 +383,7 @@ Docker, WSL, git, pnpm and conda clean by running a tool, not by deleting paths.
       Docker Desktop disk; check exact paths on a real machine during the spike.
 - [ ] Show file size vs. space used inside (`wsl -d <distro> df`), so the gain estimate is honest.
 - [ ] Action: `wsl --shutdown`, then compact (`Optimize-VHD` where Hyper-V is available, otherwise `diskpart compact
-  vdisk`), which needs admin. Warn that running WSL and Docker sessions will be closed.
+vdisk`), which needs admin. Warn that running WSL and Docker sessions will be closed.
 - [ ] Where the installed WSL supports it, also offer `wsl --manage <distro> --set-sparse true`, so the disk gives back
       space automatically from then on.
 

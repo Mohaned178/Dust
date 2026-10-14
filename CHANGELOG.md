@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Undo after cleaning** — items marked Review are kept for 3 days instead of deleted, so a clean can be undone from its summary. Home shows how much is kept and until when, with **Empty now**. Settings → Undo after cleaning picks 1, 3, 7 or 30 days. Caches and other items that come back on their own are still deleted right away.
+- **Undo after uninstalling** — review and user-data leftovers from Deep Uninstall go to the same holding area instead of the Recycle Bin, with **Undo** on the summary. The app itself stays uninstalled.
+
+### Changed
+
+- The acknowledgement before a clean now reads "I have checked the items marked Review" unless the plan includes the Recycle Bin, which still cannot be undone.
+
 ## [2.0.1] - 2026-10-09
 
 ### Fixed

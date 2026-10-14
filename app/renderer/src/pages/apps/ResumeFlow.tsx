@@ -119,6 +119,7 @@ function ReportBody({ report }: { report: RemovalReport }) {
   const rows: Array<[string, number]> = [
     ['Files removed', report.files.deletedItems],
     ['Moved to the Recycle Bin', report.files.recycledItems],
+    ['Kept for undo', report.files.heldItems],
     ['In use, left alone', report.files.skippedLocked],
     ['Registry keys removed', report.registry.deletedKeys.length],
     ['Startup entries turned off', report.startup.disabled.length + report.startup.purgedEnvelopes.length],

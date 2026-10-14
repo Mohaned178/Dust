@@ -115,6 +115,9 @@ const KEPT_REASONS: Record<string, string> = {
   'protected-location': 'In a protected location',
   'location-too-broad': 'Too broad to remove safely',
   'dust-location': "Dust's own files are never touched",
+  'HOLD-IN-USE': 'In use, so it was left in place',
+  'HOLD-UNSUPPORTED-PATH': 'On a network drive, so it was left in place',
+  'HOLD-FAILED': "Couldn't be moved aside for undo, so it was left in place",
   'not-backed-up': "Couldn't back it up, so it was not deleted",
   'needs-elevation': 'Needs administrator rights',
   'no-backup': "Couldn't back up the registry, so keys were kept",
@@ -126,7 +129,7 @@ const KEPT_REASONS: Record<string, string> = {
 };
 
 export function keptReasonText(reason: string): string {
-  return KEPT_REASONS[reason] ?? reason;
+  return KEPT_REASONS[reason] ?? (reason.startsWith('HOLD-') ? KEPT_REASONS['HOLD-FAILED']! : reason);
 }
 
 const BLOCK_REASONS: Record<string, string> = {

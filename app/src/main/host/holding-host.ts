@@ -10,11 +10,11 @@ export interface HoldingPreferences {
 export interface HoldingService {
   state(): HoldingState;
   undo(sessionId: string): HoldingUndoResult;
-  /** Empties one session, or every session when `sessionId` is null. */
-  empty(sessionId: string | null): HoldingEmptyResult;
+  /** Empties one session, or every session when `sessionId` is null. Runs without blocking the process. */
+  empty(sessionId: string | null): Promise<HoldingEmptyResult>;
   setRetention(days: number): HoldingState;
   /** Settles a crashed move and frees expired sessions; run once at startup. */
-  maintain(): void;
+  maintain(): Promise<void>;
 }
 
 export function createHoldingService(deps: {
@@ -47,6 +47,15 @@ export function createHoldingService(deps: {
     }
   }
 
+  async function guardedAsync<T>(scope: string, fallback: T, run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      deps.onError?.(scope, error);
+      return fallback;
+    }
+  }
+
   return {
     state: () => guarded('holding.state', emptyState(preferences), state),
     undo: (sessionId) =>
@@ -60,17 +69,20 @@ export function createHoldingService(deps: {
         };
       }),
     empty: (sessionId) =>
-      guarded<HoldingEmptyResult>('holding.empty', { ok: false, freedBytes: 0, failed: 0 }, () => {
-        const result = sessionId === null ? store.emptyAll() : store.empty(sessionId);
+      guardedAsync<HoldingEmptyResult>('holding.empty', { ok: false, freedBytes: 0, failed: 0 }, async () => {
+        const result = sessionId === null ? await store.emptyAll() : await store.empty(sessionId);
         return { ok: result.errors.length === 0, freedBytes: result.freedBytes, failed: result.errors.length };
       }),
     setRetention: (days) => {
       guarded('holding.setRetention', null, () => preferences.setHoldRetentionDays(days));
       return guarded('holding.state', emptyState(preferences), state);
     },
-    maintain: () => {
+    maintain: async () => {
       guarded('holding.recover', 0, () => store.recover());
-      guarded('holding.purge', null, () => store.purgeExpired(preferences.getHoldRetentionDays()));
+      await guardedAsync('holding.purge', null, async () => {
+        await store.purgeExpired(preferences.getHoldRetentionDays());
+        return null;
+      });
     },
   };
 }

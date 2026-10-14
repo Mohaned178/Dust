@@ -71,25 +71,25 @@ describe('HoldingStore', () => {
     expect(store.list()).toHaveLength(1);
   });
 
-  it('frees the space when a session is emptied', () => {
+  it('frees the space when a session is emptied', async () => {
     const target = fixture.dir('cache');
     fixture.file('cache/x.bin', '12345');
     store.hold('s1', target, 5);
 
-    const emptied = store.empty('s1');
+    const emptied = await store.empty('s1');
     expect(emptied).toEqual({ freedBytes: 5, errors: [] });
     expect(store.list()).toEqual([]);
     expect(readdirSync(holdingRoot)).toEqual([]);
     expect(existsSync(target)).toBe(false);
   });
 
-  it('purges only sessions older than the retention period', () => {
+  it('purges only sessions older than the retention period', async () => {
     store.hold('old', fixture.file('a.txt', 'aa'), 2);
     clock += 2 * DAY_MS;
     store.hold('new', fixture.file('b.txt', 'bbb'), 3);
     clock += 1.5 * DAY_MS;
 
-    const purged = store.purgeExpired(3);
+    const purged = await store.purgeExpired(3);
     expect(purged.freedBytes).toBe(2);
     expect(store.list().map((session) => session.id)).toEqual(['new']);
   });
@@ -108,6 +108,23 @@ describe('HoldingStore', () => {
     const other = systemDrive === 'z:\\' ? 'Y:\\' : 'Z:\\';
     expect(store.holdingRootFor(join(other, 'games', 'big.iso'))).toBe(join(other, HOLDING_DIR_NAME));
     expect(store.holdingRootFor(join(fixture.root, 'x'))).toBe(holdingRoot);
+  });
+
+  it('refuses Undo while the same session is being emptied, and never deletes through a link', async () => {
+    const target = fixture.dir('held');
+    fixture.file('held/a.txt', 'aaa');
+    const outside = fixture.file('outside/keep.txt', 'keep');
+    fixture.link('held/link', join(fixture.root, 'outside'));
+    store.hold('s1', target, 3);
+
+    const emptying = store.empty('s1');
+    expect(store.undo('s1').errors).toEqual([{ path: 's1', code: 'HOLD-BUSY' }]);
+    const emptied = await emptying;
+    expect(emptied.freedBytes).toBe(3);
+    // The link is refused, not followed, so the folder it points to is untouched and the session stays listed.
+    expect(readFileSync(outside, 'utf8')).toBe('keep');
+    expect(emptied.errors.map((error) => error.code)).toContain('ELINK');
+    expect(store.list()).toHaveLength(1);
   });
 
   it('rejects session ids that could escape the manifest folder', () => {

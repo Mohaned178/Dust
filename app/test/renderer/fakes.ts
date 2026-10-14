@@ -506,6 +506,8 @@ export function makeRemovalReport(overrides: Partial<RemovalReport> = {}): Remov
       recycledBytes: 0,
       deletedItems: 1,
       recycledItems: 0,
+      heldItems: 0,
+      heldBytes: 0,
       alreadyGone: 0,
       skippedLocked: 0,
       errors: [],
@@ -521,6 +523,7 @@ export function makeRemovalReport(overrides: Partial<RemovalReport> = {}): Remov
     elevation: 'none',
     degraded: false,
     journalPath: 'C:\\Users\\x\\AppData\\Roaming\\Dust\\uninstall-history.log',
+    holdSessionId: null,
     ...overrides,
   };
 }

@@ -100,6 +100,8 @@ function makeReport(): RemovalReport {
       recycledBytes: 0,
       deletedItems: 0,
       recycledItems: 0,
+      heldItems: 0,
+      heldBytes: 0,
       alreadyGone: 0,
       skippedLocked: 0,
       errors: [],
@@ -110,6 +112,7 @@ function makeReport(): RemovalReport {
     elevation: 'none',
     degraded: false,
     journalPath: 'C:\\Dust\\history.log',
+    holdSessionId: null,
   };
 }
 

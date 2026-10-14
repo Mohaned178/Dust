@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { HOLDING_DIR_NAME, HoldingStore } from '../src/cleaner/holding';
 import { toRemovalApp } from '../src/uninstall/apps';
 import { fullRegistryPath } from '../src/uninstall/backup';
 import { defaultFileRemover, executeRemoval } from '../src/uninstall/execute';
@@ -725,5 +726,56 @@ describe('executeRemoval safety', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.report.files).toMatchObject({ deletedItems: 0, alreadyGone: 1 });
+  });
+
+  it('moves review and user-data leftovers to the holding area so they can be undone', async () => {
+    const fixture = new Fixture();
+    try {
+      const safe = fixture.dir('Leftovers/safe');
+      fixture.file('Leftovers/safe/cache.bin', 'cache');
+      const review = fixture.dir('Leftovers/review');
+      fixture.file('Leftovers/review/settings.json', '{"theme":"dark"}');
+      const holding = new HoldingStore({
+        manifestDir: join(fixture.root, 'holding'),
+        systemHoldingRoot: join(fixture.root, 'local', HOLDING_DIR_NAME),
+        now: () => 1000,
+        hide: () => {},
+      });
+      const { run } = createHarness({
+        removeFile: undefined,
+        holding,
+        pathPolicy: {
+          roots: [join(fixture.root, 'Leftovers')],
+          systemRoot: 'C:\\Windows',
+          userProfile: 'C:\\Users\\Test',
+        },
+      });
+      const plan = makePlan({
+        leftovers: [
+          leftover({ id: 'safe', path: safe, bytes: 5 }),
+          leftover({ id: 'review', path: review, bytes: 16, grade: 'review' }),
+        ],
+      });
+      const result = await run(plan, {
+        selection: ['safe', 'review'],
+        acknowledge: ['review'],
+        includeUserData: false,
+        runUninstaller: false,
+        quiet: false,
+        degraded: false,
+        elevated: false,
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.report.files).toMatchObject({ deletedItems: 1, heldItems: 1, heldBytes: 16, recycledItems: 0 });
+      expect(result.report.holdSessionId).toBe('plan-1');
+      expect(existsSync(safe)).toBe(false);
+      expect(existsSync(review)).toBe(false);
+
+      expect(holding.undo('plan-1')).toMatchObject({ restored: 1 });
+      expect(readFileSync(join(review, 'settings.json'), 'utf8')).toBe('{"theme":"dark"}');
+    } finally {
+      fixture.cleanup();
+    }
   });
 });

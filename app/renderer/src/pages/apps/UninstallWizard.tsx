@@ -16,6 +16,7 @@ import { Checkbox } from '../../ui/Checkbox';
 import { Dialog } from '../../ui/Dialog';
 import { SuccessIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
+import { HeldSection } from '../../app/HeldSection';
 import { ProgressBar } from '../../ui/ProgressBar';
 
 // Two-step removal, the way dedicated uninstallers work: run the app's own uninstaller first, then look for what it
@@ -99,6 +100,7 @@ function removedCount(report: RemovalReport): number {
   return (
     report.files.deletedItems +
     report.files.recycledItems +
+    report.files.heldItems +
     report.registry.deletedKeys.length +
     report.startup.disabled.length
   );
@@ -264,6 +266,14 @@ function DoneBody({ app, report, origin }: { app: UninstallAppSummary; report: R
           </p>
         </div>
       </div>
+      {report.holdSessionId !== null && report.files.heldItems > 0 ? (
+        <HeldSection
+          sessionId={report.holdSessionId}
+          heldBytes={report.files.heldBytes}
+          what="the removal of these leftovers"
+          restoredNote={`${app.displayName} itself stays uninstalled.`}
+        />
+      ) : null}
       {problems > 0 || locked > 0 ? (
         <Notice variant="warning">
           {problems > 0 ? `${formatCount(problems)} could not be removed. ` : ''}

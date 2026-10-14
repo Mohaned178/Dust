@@ -11,7 +11,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, dirname, join, normalize, parse } from 'node:path';
-import { deletePathTree } from './executor';
+import { deletePathTreeAsync } from './executor';
 import type { DeleteError } from './executor';
 
 // The holding area keeps review-grade deletions for a few days so a clean can
@@ -94,6 +94,8 @@ export class HoldingStore {
   private readonly systemHoldingRoot: string;
   private readonly now: () => number;
   private readonly hide: (path: string) => void;
+  /** Sessions being emptied; Undo and a second empty wait for the first to finish rather than race it. */
+  private readonly emptying = new Set<string>();
 
   constructor(options: HoldingOptions) {
     this.manifestDir = normalize(options.manifestDir);
@@ -177,6 +179,10 @@ export class HoldingStore {
   undo(sessionId: string): UndoResult {
     assertSessionId(sessionId);
     const result: UndoResult = { restored: 0, restoredBytes: 0, conflicts: [], errors: [] };
+    if (this.emptying.has(sessionId)) {
+      result.errors.push({ path: sessionId, code: 'HOLD-BUSY' });
+      return result;
+    }
     const manifest = this.read(sessionId);
     if (!manifest) return result;
 
@@ -200,31 +206,38 @@ export class HoldingStore {
     return result;
   }
 
-  empty(sessionId: string): EmptyResult {
+  /** Frees a session's space. Asynchronous, so a multi-GB purge never blocks the process. */
+  async empty(sessionId: string): Promise<EmptyResult> {
     assertSessionId(sessionId);
     const result: EmptyResult = { freedBytes: 0, errors: [] };
+    if (this.emptying.has(sessionId)) return result;
     const manifest = this.read(sessionId);
     if (!manifest) return result;
 
-    for (const entry of manifest.entries) {
-      if (entry.state !== 'held') continue;
-      const outcome = deletePathTree(entry.held);
-      result.freedBytes += outcome.deletedBytes;
-      if (outcome.status === 'done' || outcome.status === 'already-gone') {
-        entry.state = 'purged';
-      } else {
-        result.errors.push(...outcome.errors);
-        if (outcome.skippedLocked > 0) result.errors.push({ path: entry.held, code: 'LOCKED' });
+    this.emptying.add(sessionId);
+    try {
+      for (const entry of manifest.entries) {
+        if (entry.state !== 'held') continue;
+        const outcome = await deletePathTreeAsync(entry.held);
+        result.freedBytes += outcome.deletedBytes;
+        if (outcome.status === 'done' || outcome.status === 'already-gone') {
+          entry.state = 'purged';
+        } else {
+          result.errors.push(...outcome.errors);
+          if (outcome.skippedLocked > 0) result.errors.push({ path: entry.held, code: 'LOCKED' });
+        }
       }
+      this.settle(manifest);
+    } finally {
+      this.emptying.delete(sessionId);
     }
-    this.settle(manifest);
     return result;
   }
 
-  emptyAll(): EmptyResult {
+  async emptyAll(): Promise<EmptyResult> {
     const total: EmptyResult = { freedBytes: 0, errors: [] };
     for (const session of this.list()) {
-      const result = this.empty(session.id);
+      const result = await this.empty(session.id);
       total.freedBytes += result.freedBytes;
       total.errors.push(...result.errors);
     }
@@ -232,12 +245,12 @@ export class HoldingStore {
   }
 
   /** Empties every session older than `retentionDays`. */
-  purgeExpired(retentionDays: number): EmptyResult {
+  async purgeExpired(retentionDays: number): Promise<EmptyResult> {
     const cutoff = this.now() - retentionDays * DAY_MS;
     const total: EmptyResult = { freedBytes: 0, errors: [] };
     for (const session of this.list()) {
       if (session.createdAt > cutoff) continue;
-      const result = this.empty(session.id);
+      const result = await this.empty(session.id);
       total.freedBytes += result.freedBytes;
       total.errors.push(...result.errors);
     }

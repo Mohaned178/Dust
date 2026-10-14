@@ -22,7 +22,7 @@ Dust is a PC cleaner and manager for Windows, for everyone, with a dedicated sec
 Every deletion is previewed and confirmed by you. Dust never deletes anything on its own.
 
 > [!NOTE]
-> Dust is Windows-only. Docker cleanup, a recovery buffer for deletions, dark mode and cross-platform builds are not shipped yet. See the [Roadmap](#roadmap).
+> Dust is Windows-only. Docker cleanup, dark mode and cross-platform builds are not shipped yet. See the [Roadmap](#roadmap).
 
 **Contents:** [What Dust does](#what-dust-does) · [Why you can trust it](#why-you-can-trust-it) · [Install](#install) · [Build from source](#build-from-source) · [How safety works](#how-safety-works) · [Documentation](#documentation) · [Reference](#reference) · [Roadmap](#roadmap)
 
@@ -36,7 +36,7 @@ The first screen answers "how is my PC?" without a score. A headline says how mu
 
 A deep, progressive scan of the system drive (files scanned, elapsed time, the current path, and what has been found so far; cancellable, with partial results kept), then a category-first list: Temporary files, Recycle Bin, Package cache and App caches. Each category opens in place into its items, each with a plain "why" line, **Keep** with Undo, and **Show in Explorer**. Only items graded safe start ticked; categories with nothing safe (the Recycle Bin) sit under "Take a look first", unticked.
 
-**Review and clean** opens a plan that names the amount ("Delete 599 MB"), lists what comes back and how, asks for acknowledgement when something cannot be recovered, shows progress, and ends with the drive before and now. Items under `C:\Windows\Temp` offer **Relaunch as administrator**. **Quick clean** (from Home) builds the same plan for the four quick categories and never touches `node_modules`.
+**Review and clean** opens a plan that names the amount ("Delete 599 MB"), lists what comes back and how, asks for acknowledgement when something cannot be recovered, shows progress, and ends with the drive before and now. Items marked Review are kept for 3 days (1, 3, 7 or 30 in Settings) so the clean can be undone; the summary offers **Undo** and **Empty now**, and Home says how much is kept until when. Items under `C:\Windows\Temp` offer **Relaunch as administrator**. **Quick clean** (from Home) builds the same plan for the four quick categories and never touches `node_modules`.
 
 ### Explore disk
 
@@ -46,7 +46,7 @@ A lazy, virtualized folder tree that copes with thousands of children per folder
 
 Removes an installed app with its own uninstaller, then clears what it leaves behind. The list comes from the Windows uninstall registry (per-user and machine-wide). Pick an app and Dust builds a plan showing the uninstaller it will run, leftover folders (graded **safe** or **review**, with the reason), registry keys and startup entries, plus what is kept and why.
 
-Only a whitelisted set of locations can be targeted: the app's registered install directory, its `%APPDATA%`, `%LOCALAPPDATA%` and `%ProgramData%` folders, and its registry keys. Paths are validated again at execution time against the protected-path policy, user-data items always go through the Recycle Bin, and registry keys are exported to `%APPDATA%\Dust\uninstall-backups` before deletion, so every removal has a `reg import` restore command. Deletions are gated on a write-ahead journal. Machine-wide removals ask for administrator rights and relaunch elevated; the elevated instance rebuilds the plan from the app id and waits for your confirmation before touching anything.
+Only a whitelisted set of locations can be targeted: the app's registered install directory, its `%APPDATA%`, `%LOCALAPPDATA%` and `%ProgramData%` folders, and its registry keys. Paths are validated again at execution time against the protected-path policy, review and user-data items are kept in Dust's holding area for a few days, with **Undo** on the summary, and registry keys are exported to `%APPDATA%\Dust\uninstall-backups` before deletion, so every removal has a `reg import` restore command. Deletions are gated on a write-ahead journal. Machine-wide removals ask for administrator rights and relaunch elevated; the elevated instance rebuilds the plan from the app id and waits for your confirmation before touching anything.
 
 ### Startup
 
@@ -125,7 +125,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request, and [SECU
 - **Nothing deletes without a plan.** `Cleaner.preview` mints a single-use, in-memory plan token; `Cleaner.execute(token)` is the only deletion path. Forged or expired tokens are refused.
 - **Action grade vs display grade.** Only whitelisted rule matches can enable cleanup, and their evidence is shown. Every visible row still gets an informational display grade with a "why".
 - **A hard protected list.** System-critical roots (`C:\Windows`, Program Files, ProgramData, profile and volume roots) are read-only, hidden until "Show protected items" is on, and never actionable. Unknown paths are never actionable either.
-- **Per-category recovery.** Permanent delete only when a rule proves the asset is regenerable (the exact restore command is shown) or worthless. The Recycle Bin is the recovery path only for unverifiable content, not a blanket default, because recycling frees no bytes for GB-scale artifacts.
+- **Per-category recovery.** Permanent delete only when a rule proves the asset is regenerable (the exact restore command is shown) or worthless. Anything graded review is moved, not deleted, into a hidden `.dust-holding` folder on the same drive (one rename, no copy) and can be undone for a few days. The Windows Recycle Bin is not used for this, because it silently deletes anything larger than its quota. A failed move leaves the item in place; it never falls back to a permanent delete.
 - **One acknowledgement.** The plan's confirm stays disabled until the irreversibility acknowledgement is ticked.
 
 ## Documentation
@@ -266,7 +266,6 @@ Planned, in rough order:
 - Code signing
 - Docker image cleanup
 - Real pnpm and bun support (global store and symlink math); Yarn Berry
-- A recovery buffer for deletions, with Undo
 - Dark mode
 - Cross-platform builds and background scheduled scans
 

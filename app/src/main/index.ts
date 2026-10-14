@@ -412,6 +412,7 @@ void app
       dustInstallPath,
       uninstallDeps: {
         store,
+        holding: holdingStore,
         journalPath: journalPathFor(userDataDir),
         backupDir,
         elevated,
@@ -505,7 +506,7 @@ void app
     );
     // Settle a move interrupted by a crash and free expired holding sessions, after the window is up so a large
     // purge never delays the first paint.
-    if (benchRoot === undefined) setTimeout(() => holding.maintain(), 5_000);
+    if (benchRoot === undefined) setTimeout(() => void holding.maintain(), 5_000);
 
     app.on('second-instance', () => {
       if (window.isDestroyed()) return;
