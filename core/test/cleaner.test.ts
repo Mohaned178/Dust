@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Cleaner } from '../src/cleaner/cleaner';
 import type { RuleContext } from '../src/rules/types';
@@ -197,5 +198,48 @@ describe('Cleaner', () => {
     expect(report.itemErrors).toBe(0);
     expect(existsSync(first)).toBe(false);
     expect(existsSync(second)).toBe(false);
+  });
+
+  it('leaves a junction target untouched when a cleaned folder contains a junction', async (testCtx) => {
+    const real = fixture.file('real/data.bin', '1234567890');
+    const junk = fixture.dir('junk');
+    fixture.file('junk/a.txt', 'aaa');
+    try {
+      fixture.link('junk/alias', join(fixture.root, 'real'));
+    } catch {
+      testCtx.skip();
+      return;
+    }
+
+    const cleaner = makeCleaner();
+    const rules = [makeRule({ id: 'fixture', matches: [makeMatch({ path: junk, bytes: 3 })] })];
+    const plan = await cleaner.preview(rules, ctx);
+    const report = await cleaner.execute(plan.id);
+
+    expect(existsSync(real)).toBe(true);
+    expect(existsSync(join(junk, 'a.txt'))).toBe(false);
+    expect(report.items[0]?.errors.some((error) => error.code === 'ELINK')).toBe(true);
+  });
+
+  it('keeps the event loop free while a large tree is deleted', async () => {
+    const junk = fixture.dir('big');
+    for (let folder = 0; folder < 20; folder += 1) {
+      for (let file = 0; file < 50; file += 1) fixture.file(`big/d${folder}/f${file}.txt`, 'x');
+    }
+
+    const cleaner = makeCleaner();
+    const rules = [makeRule({ id: 'fixture', matches: [makeMatch({ path: junk, bytes: 1000 })] })];
+    const plan = await cleaner.preview(rules, ctx);
+
+    let ticks = 0;
+    const timer = setInterval(() => {
+      ticks += 1;
+    }, 0);
+    const report = await cleaner.execute(plan.id);
+    clearInterval(timer);
+
+    expect(report.deletedBytes).toBe(1000);
+    expect(existsSync(junk)).toBe(false);
+    expect(ticks).toBeGreaterThan(0);
   });
 });

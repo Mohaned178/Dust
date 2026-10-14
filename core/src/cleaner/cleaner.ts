@@ -2,7 +2,7 @@ import type { Rule, RuleContext } from '../rules/types';
 import { buildPlan } from './plan';
 import type { BuildPlanOptions, CleanupPlan } from './plan';
 import { canonicalizePath, checkDeletable } from './guard';
-import { defaultEmptyRecycleBinAsync, executeItem } from './executor';
+import { defaultEmptyRecycleBinAsync, executeItemAsync } from './executor';
 import type { EmptyRecycleBinResult, ItemResult } from './executor';
 import type { HoldingStore } from './holding';
 import type { PlanItem } from './plan';
@@ -122,7 +122,7 @@ export class Cleaner {
       const result =
         this.options.holding && item.grade === 'review' && item.action.kind === 'delete-path'
           ? this.holdItem(item, planId, this.options.holding)
-          : executeItem(item, {
+          : await executeItemAsync(item, {
               guard: this.options.guard,
               ...(recycleBinResult === null ? {} : { runEmptyRecycleBin: () => recycleBinResult }),
             });

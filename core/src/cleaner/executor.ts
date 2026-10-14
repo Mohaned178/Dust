@@ -277,23 +277,41 @@ export function executeItem(
     };
   }
 
-  const guardResult = checkDeletable(item.path, {
-    ...(options.guard ?? {}),
-    exemptExact: [item.path],
-  });
-  if (!guardResult.allowed) {
-    return {
-      ...baseResult(item),
-      action: 'delete-path',
-      status: 'failed',
-      deletedBytes: 0,
-      skippedLocked: 0,
-      errors: [{ path: item.path, code: `GUARD-${(guardResult.reason ?? 'denied').toUpperCase()}` }],
-    };
-  }
+  const denied = guardDenial(item, options.guard);
+  if (denied) return denied;
 
   const outcome = deletePathTree(item.path);
   return { ...outcome, ...baseResult(item), action: 'delete-path' };
+}
+
+/**
+ * executeItem for the clean flow: a delete-path item is deleted with the asynchronous walk so a large folder never
+ * blocks the process. The guard checks and the result shape are the same. The Recycle Bin item is unchanged.
+ */
+export async function executeItemAsync(
+  item: PlanItem,
+  options: { guard?: GuardOptions; runEmptyRecycleBin?: () => EmptyRecycleBinResult } = {},
+): Promise<ItemResult> {
+  if (item.action.kind === 'empty-recycle-bin') return executeItem(item, options);
+
+  const denied = guardDenial(item, options.guard);
+  if (denied) return denied;
+
+  const outcome = await deletePathTreeAsync(item.path);
+  return { ...outcome, ...baseResult(item), action: 'delete-path' };
+}
+
+function guardDenial(item: PlanItem, guard: GuardOptions | undefined): ItemResult | null {
+  const guardResult = checkDeletable(item.path, { ...(guard ?? {}), exemptExact: [item.path] });
+  if (guardResult.allowed) return null;
+  return {
+    ...baseResult(item),
+    action: 'delete-path',
+    status: 'failed',
+    deletedBytes: 0,
+    skippedLocked: 0,
+    errors: [{ path: item.path, code: `GUARD-${(guardResult.reason ?? 'denied').toUpperCase()}` }],
+  };
 }
 
 function baseResult(item: PlanItem): Pick<ItemResult, 'ruleId' | 'path' | 'plannedBytes'> {

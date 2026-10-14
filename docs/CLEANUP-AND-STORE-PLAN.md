@@ -20,7 +20,7 @@ Branch `feat/ui-overhaul`. Updated 2026-10-14.
 | --- | --------------------------------------------------------- | ------- | ------ |
 | T00 | Speed baseline and `bench:check`                          | 2.1     | done   |
 | T01 | Holding area with Undo                                    | 2.1     | done   |
-| T02 | Clean up deletes asynchronously                           | 2.1     | todo   |
+| T02 | Clean up deletes asynchronously                           | 2.1     | done   |
 | T03 | "Cannot be undone" items skip the holding area            | 2.1     | todo   |
 | T04 | Rules say when a match needs administrator rights         | 2.1     | todo   |
 | T05 | Windows leftovers, part A (plain deletes)                 | 2.1     | todo   |
@@ -49,7 +49,7 @@ Branch `feat/ui-overhaul`. Updated 2026-10-14.
 | T28 | Large `.git` folders                                      | 2.5     | todo   |
 | T29 | pnpm, bun and Yarn Berry                                  | 2.5     | todo   |
 
-**Next task: T02.**
+**Next task: T03.**
 
 **Waiting on the owner (not tasks for a model):**
 
@@ -139,7 +139,7 @@ folder on the same drive, with a write-ahead manifest per session, Undo and Empt
 and 1/3/7/30 days in Settings (default 3). Safe items are still deleted at once. A failed move never deletes.
 Emptying is asynchronous. `.dust-holding` is excluded from scans.
 
-### T02. Clean up deletes asynchronously
+### T02. Clean up deletes asynchronously — done
 
 **Goal:** cleaning a large folder must not freeze the window.
 
@@ -161,7 +161,7 @@ junction inside and checks that the junction's target is untouched.
 **Done when:** all checks pass and a clean of a large fixture tree keeps the event loop free (for example a
 `setImmediate` callback runs during the clean).
 
-**Result:**
+**Result:** `executeItemAsync` (`executor.ts`) shares the guard check with `executeItem` and awaits `deletePathTreeAsync`; `Cleaner.execute` uses it for `delete-path` items, the Recycle Bin item and `onItem` events are unchanged. Two new cleaner tests: a junction inside a cleaned folder leaves its target alone, and the event loop keeps ticking during a 1,000-file clean.
 
 ### T03. "Cannot be undone" items skip the holding area
 
