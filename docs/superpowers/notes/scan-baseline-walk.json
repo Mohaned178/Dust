@@ -1,0 +1,28 @@
+{
+  "root": "C:\\",
+  "mode": "pool",
+  "method": "walk",
+  "workers": "default",
+  "splitAfterEntries": "default",
+  "status": "complete",
+  "files": 765377,
+  "bytes": 223730280238,
+  "folders": 277662,
+  "errors": 114,
+  "runs": 3,
+  "scanMs": [
+    79260,
+    9701,
+    8957
+  ],
+  "rulesMs": [
+    3531,
+    468,
+    392
+  ],
+  "ruleMatches": 96,
+  "scanMedianMs": 9701,
+  "rulesMedianMs": 468,
+  "totalMedianMs": 10169,
+  "filesPerSecond": 78897
+}

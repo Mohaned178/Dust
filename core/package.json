@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "bench": "tsx scripts/bench-scan.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench:check": "tsx scripts/bench-scan.ts --root C:\\ --method walk --runs 5 --rules --check ../docs/superpowers/notes/scan-baseline-walk.json"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
