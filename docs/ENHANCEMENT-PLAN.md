@@ -12,6 +12,8 @@ Written 2026-10-09 on branch `feat/ui-overhaul` (pushed, PR not opened yet). The
 > new developer caches), the startup verdict rules and boot time (5), the health items in 6 (disk, battery, memory
 > slots), and the engine items in 8.
 
+> **Superseded (2026-10-14):** workstreams 3 and 3b now live in `docs/CLEANUP-AND-STORE-PLAN.md`.
+
 **Status (2026-10-09):** workstream 1 (speed) and the crash-logging fix from 8 are done and committed locally (not
 pushed). Next: workstream 2 (Results).
 

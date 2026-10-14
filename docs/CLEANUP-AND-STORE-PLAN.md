@@ -1,0 +1,284 @@
+# Plan: better cleanup, then the Microsoft Store
+
+Handoff file for the next two releases. Read this first, then `git log -5` and `git status`.
+Written 2026-10-14 on branch `feat/ui-overhaul`, from an interview with the owner. It **supersedes workstreams 3 and
+3b** of `docs/ENHANCEMENT-PLAN.md` (developer logic and new developer caches); the rest of that plan still stands.
+
+**Status (2026-10-14):** workstream 0 done except the MFT baseline (needs an administrator shell). Next: workstream 1.
+Owner action: apply to SignPath (workstream 10a) now, because approval takes weeks and nothing else blocks on it.
+
+## Decisions (from the interview)
+
+| Topic         | Decision                                                                                                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Price         | Free forever, no ads, no paid tier, no donations prompt inside the app.                                                                                                               |
+| Store route   | List the existing NSIS installer as a Store **EXE app**. No MSIX (its file/registry virtualisation breaks Startup, uninstall leftovers and the backups).                              |
+| Signing       | SignPath Foundation (free for open source), wired into `release.yml`.                                                                                                                 |
+| Updates       | Keep the GitHub updater (`electron-updater`) in every build. One build for GitHub, Store and winget.                                                                                  |
+| Scan speed    | **One pass, no slowdown.** New rules read sizes from the existing scan tree. Scan + rule evaluation may grow by at most 5 % over the baseline in workstream 0, measured, not guessed. |
+| Admin cleanup | Included, in a "Needs administrator" group that uses the existing Relaunch as administrator flow.                                                                                     |
+| Undo          | A holding area with Undo ships **before** the new categories.                                                                                                                         |
+| Duplicates    | On demand (a button), never during the scan.                                                                                                                                          |
+| Languages     | English and Arabic at Store launch, with right-to-left layout.                                                                                                                        |
+| Extras        | Scan history ("what grew"), a low-disk reminder, a winget listing.                                                                                                                    |
+| Releases      | **2.1** = better cleanup (workstreams 0–7). **2.2** = Arabic + Store (8–11).                                                                                                          |
+
+## How to work through it
+
+- One workstream per commit (conventional message), in the order of section "Order". Don't push without asking.
+- After each workstream: `npm run typecheck`, `npm run lint`, `npm test`, the speed check from workstream 0, then
+  `npm run dev:app` and look at the changed screen.
+- Every new rule needs: a test with a fixture tree, a plain "why" line, a "how it comes back" line, and an entry in
+  the README category list.
+- Grades follow the existing model: `safe` only when a rule proves the item is rebuildable or worthless; everything
+  else is `review` and starts unticked. Nothing new may be preselected without a safe grade.
+
+## Status legend
+
+`[ ]` todo · `[~]` in progress · `[x]` done and reviewed
+
+---
+
+# Release 2.1: better cleanup
+
+## 0. Speed baseline and guard
+
+Without numbers, "no slowdown" can't be checked.
+
+- [~] Record a baseline on the reference machine with `core/scripts/bench-scan.ts`. Walker done (10,169 ms median,
+  scan + rules) in `docs/superpowers/notes/2026-10-14-scan-baseline.md`; **MFT still to record** from an
+  administrator shell (command in that note).
+- [x] Time rule evaluation separately. The app already logs `finalize.collectRuleMatches` and `finalize.discovery` to
+      `perf.log`; the bench now times classification + rules + discovery with `--rules`.
+- [x] `npm run bench:check -w core`: 5 walker runs of C:\ with rules, fails when the median exceeds baseline + 5 %.
+      Warm runs vary by about ±4 %, so re-run a FAIL once before acting on it. Not in CI (runners are noisy).
+
+**Done when:** baseline is committed, and `bench:check` passes on an unchanged tree.
+
+## 1. Holding area with Undo
+
+Today, unverifiable items go to the Recycle Bin. The Bin has two problems: it has no in-app Undo, and it **silently
+deletes permanently** anything larger than its quota. With large files and duplicates coming (workstream 5), that
+is not acceptable.
+
+- [ ] Items whose recovery is not `rebuildable`/`junk` (review items, large files, duplicates, uninstall leftovers)
+      are **moved** into a holding folder on the same volume: `%LOCALAPPDATA%\Dust\holding\<session>` for the system
+      drive, `<X>:\.dust-holding\<session>` (hidden) for other drives. A same-volume move is a rename: instant, no copy.
+- [ ] Each session writes a manifest (original path, held path, size, time) using the write-ahead journal pattern
+      already used by Deep Uninstall.
+- [ ] After a clean: a toast with **Undo**, and a "Held for 7 days: 3.2 GB · Empty now" line on Home and in Settings.
+      Undo restores every item of the session to its original path (refuse and report if the path is now taken).
+- [ ] Held space is not freed until emptied. The Clean dialog says so in plain words ("3.2 GB is held for 7 days so
+      you can undo; it is freed on 21 Oct, or now if you empty it").
+- [ ] Purge on app start for sessions older than 7 days (setting: 1, 7 or 30 days, or "free space right away").
+- [ ] Rebuildable caches keep their current behaviour (permanent delete), because freeing space is the point.
+- [ ] The holding folders are on the protected list: never scanned as findings, never shown as cleanable.
+
+**Done when:** clean → Undo restores files byte-identical (test with fixtures); purge after the retention period;
+a crash mid-move is recovered from the journal on next start.
+
+## 2. Windows leftovers (new category)
+
+Usually the largest win on a non-developer PC. All sizes come from the scan tree (the scan already covers
+`C:\Windows`). Items marked **admin** go to the "Needs administrator" group.
+
+| Item                     | Path                                                                                                       | Grade                                      | Notes                                                                                                                                                                                                                  |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows Update downloads | `C:\Windows\SoftwareDistribution\Download`                                                                 | safe, admin                                | Stop `wuauserv` and `bits`, delete, restart them. Skip entirely when a reboot is pending (`...\WindowsUpdate\Auto Update\RebootRequired`).                                                                             |
+| Delivery Optimization    | `C:\Windows\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache`     | safe, admin                                | Prefer `Delete-DeliveryOptimizationCache -Force` over deleting files.                                                                                                                                                  |
+| User crash dumps         | `%LOCALAPPDATA%\CrashDumps`                                                                                | safe                                       | "Only needed if you are reporting a crash."                                                                                                                                                                            |
+| Error reports            | `%LOCALAPPDATA%\Microsoft\Windows\WER`, `C:\ProgramData\Microsoft\Windows\WER\{ReportArchive,ReportQueue}` | safe (ProgramData: admin)                  |                                                                                                                                                                                                                        |
+| System crash dumps       | `C:\Windows\Minidump`, `C:\Windows\MEMORY.DMP`                                                             | safe, admin; `review` if newer than 7 days | A fresh dump may be wanted for diagnosis.                                                                                                                                                                              |
+| Thumbnail and icon cache | `%LOCALAPPDATA%\Microsoft\Windows\Explorer\thumbcache_*.db`, `iconcache_*.db`                              | safe                                       | Explorer locks some; skip locked files and report them as skipped, not failed.                                                                                                                                         |
+| Upgrade leftovers        | `C:\$WINDOWS.~BT`, `C:\$WINDOWS.~WS`, `C:\ESD`                                                             | review, admin                              | Only when no upgrade is in progress.                                                                                                                                                                                   |
+| Previous Windows         | `C:\Windows.old`                                                                                           | review, admin, irreversible ack            | Removes the option to go back to the previous Windows version. **Spike first:** our own delete (needs `takeown`/`icacls`) vs. calling Windows' own cleanup. Prefer Windows' own if it can be driven non-interactively. |
+
+- [ ] Never touch `C:\Windows\Installer`, `WinSxS`, `Prefetch`, `Logs\CBS` (add explicit protected entries and tests,
+      so a future rule can't match them by accident).
+- [ ] The admin executor reuses the existing elevation handoff: the elevated instance rebuilds the plan and waits for
+      confirmation.
+
+**Done when:** each row has a rule, fixtures and tests; admin rows show in their own group; `bench:check` passes.
+
+## 3. App and game caches
+
+All use the existing `curatedCacheRule` pattern (`core/src/rules/inventory/cache-specs.ts`), gated on the app being
+installed.
+
+- [ ] **GPU shader caches** (safe; "games may take longer to load the first time"): `%LOCALAPPDATA%\NVIDIA\{DXCache,GLCache}`,
+      `%LOCALAPPDATA%\AMD\{DxCache,DxcCache,VkCache}`, `%LOCALAPPDATA%\D3DSCache`, `%LOCALAPPDATA%\Intel\ShaderCache`.
+- [ ] **Steam** (path from `HKCU\Software\Valve\Steam\SteamPath`): `appcache\httpcache`, `steamapps\shadercache\*`,
+      `logs`, `dumps`. Safe. Never `steamapps\common` or `userdata`.
+- [ ] **Chromium family:** turn the Chrome/Edge rules into one Chromium spec with a list of profiles roots, then add
+      Brave, Opera, Opera GX, Vivaldi. Cache, Code Cache and GPUCache only; never cookies, history or `Local Storage`.
+- [ ] **Electron editors:** VS Code, Cursor, Windsurf: `Cache`, `CachedData`, `CachedExtensionVSIXs`, `Code Cache`,
+      `GPUCache`, `logs`. Safe.
+- [ ] **Teams** (new: `Packages\MSTeams_8wekyb3d8bbwe\LocalCache\...`; classic: `%APPDATA%\Microsoft\Teams\{Cache,GPUCache,Service Worker\CacheStorage}`). Safe.
+- [ ] **Spotify** `Storage`: **review**, because it holds offline downloads. The why line says so.
+
+**Done when:** each app has a fixture test, including "app not installed → no finding"; `bench:check` passes.
+
+## 4. Developer caches and project build folders
+
+### 4a. Global caches (one rule each, with the restore command shown)
+
+| Tool         | Path                                                                                | Restore command                                                          |
+| ------------ | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| pip          | `%LOCALAPPDATA%\pip\Cache`                                                          | automatic on next install                                                |
+| conda        | `<conda root>\pkgs`                                                                 | `conda clean --all` (offer this as the action instead of deleting files) |
+| NuGet        | `%USERPROFILE%\.nuget\packages`, `%LOCALAPPDATA%\NuGet\v3-cache`                    | `dotnet restore`                                                         |
+| Gradle       | `%USERPROFILE%\.gradle\caches`, `.gradle\wrapper\dists` (old versions only)         | next build                                                               |
+| Maven        | `%USERPROFILE%\.m2\repository`                                                      | `mvn dependency:resolve`                                                 |
+| Cargo        | `%USERPROFILE%\.cargo\registry\cache`                                               | next build                                                               |
+| Go           | `%LOCALAPPDATA%\go-build`, `GOMODCACHE`                                             | `go clean -cache` / next build                                           |
+| Yarn classic | `%LOCALAPPDATA%\Yarn\Cache`                                                         | `yarn install`                                                           |
+| Android      | `%USERPROFILE%\.android\avd\*` (review), SDK `system-images` (review)               | re-download in Android Studio                                            |
+| JetBrains    | `%LOCALAPPDATA%\JetBrains\<Product><version>` older than the newest of that product | review; "settings of an old IDE version"                                 |
+
+### 4b. Project build folders (the one-pass part)
+
+- [ ] Extend `Marker.kind` (`core/src/model/types.ts:25`) with `cargo-toml`, `csproj`, `pom-xml`, `gradle-build`,
+      `pyproject`. Emit them in **both** scanners (`dir-scan.ts:87`, `mft.ts:612`) with a single `Set` lookup on the
+      file name, which the walker already does for `package.json`. Extend the walker/MFT parity test.
+- [ ] Map markers to rebuildable folders next to them: `target/` (Cargo, Maven), `bin/` + `obj/` (only when a
+      `.csproj` is beside them), `build/` + `.gradle/` (Gradle), `.venv/`, `venv/`, `__pycache__` (Python).
+- [ ] Reuse the recency groups and Keep pins from `node_modules` on the Developer page; rename the page sections to
+      "Projects" with a type tag (Node, Rust, .NET, Java, Python).
+- [ ] Same exclusions as `node_modules`: never inside Program Files, ProgramData, AppData or app bundles.
+- [ ] **Not now:** compacting WSL/Docker `.vhdx` (a different action kind, needs `wsl --shutdown` and admin). Note it
+      in the roadmap.
+
+**Done when:** fixtures for each project type; parity test passes; `bench:check` passes.
+
+## 5. Large and old files, and duplicates
+
+### 5a. Large files (free during the scan)
+
+- [ ] Both scanners keep a min-heap of the **2,000 largest files** (path, size, allocated size, modified time). A
+      file only touches the heap when it beats the current minimum, so the cost is negligible. Merge worker heaps at
+      the end; save in the snapshot.
+- [ ] Use **allocated** size, so OneDrive placeholders (cloud-only files) don't claim space they don't use.
+- [ ] Skip protected paths, the holding area, and files that belong to findings already shown elsewhere.
+- [ ] New page section (under Clean up or Explore disk): a flat virtualised list with type filters (Videos, Disk
+      images, Archives, Installers, VM disks, Other) and "Not changed in: any / 6 months / 1 year". Use modified time;
+      last-access time is unreliable on Windows.
+- [ ] Every row is `review`, unticked. Deletion goes to the holding area (workstream 1). **Show in Explorer** on each.
+
+### 5b. Duplicates (on demand)
+
+- [ ] A **Find duplicates** button on that page. It runs in a worker, is cancellable and shows progress.
+- [ ] Candidates: files ≥ 10 MB from the large-file list plus the scan's size groups. Group by size → hash the first
+      and last 64 KB → full hash (`blake2b512` from `node:crypto`) only for groups that still match.
+- [ ] Skip: hard links to the same file (same file ID), cloud placeholders (offline / recall-on-access attributes;
+      reading them would download them), system and protected paths.
+- [ ] UI: groups with "keep" on the newest copy by default; the user can never select every copy in a group.
+
+**Done when:** heap tests (ordering, merge, ties); duplicate tests with hard links and placeholders; `bench:check`
+passes with the heap enabled.
+
+## 6. Scan history: what grew
+
+- [ ] After each completed scan, save a summary to `%APPDATA%\Dust\history\<drive>-<time>.json`: used space, freeable
+      per category, and sizes of folders at depth ≤ 4 that are ≥ 100 MB. Keep the last 12 per drive.
+- [ ] Home: "Since 7 Oct: `AppData\Local\Foo` +4.2 GB" (top 5 growers, each opens Explore disk at that folder).
+      Compare only scans of the same drive and same depth limit.
+- [ ] Add "Freed so far" here (from `docs/ENHANCEMENT-PLAN.md` §7), counting only bytes actually freed (held items
+      count when purged, not when moved).
+
+## 7. Low-disk reminder (opt-in)
+
+No resident tray process. Off by default.
+
+- [ ] Settings toggle "Tell me when the system drive is almost full" with a threshold (default 10 % or 15 GB free,
+      whichever is larger).
+- [ ] Turning it on registers a per-user scheduled task (at logon + daily) that runs `Dust.exe --check-free-space`.
+      That mode opens no window: it checks free space, shows a Windows notification if below the threshold, and exits.
+- [ ] At most one notification every 3 days. Clicking it opens Dust on Home. It never cleans anything.
+- [ ] Turning it off, and the uninstaller, remove the task. Validate the argument the same way as
+      `--dust-startup-toggle`.
+
+**2.1 release:** bump to 2.1.0, changelog, README category list and "Why you can trust it" updated for the holding
+area.
+
+---
+
+# Release 2.2: Arabic and the Microsoft Store
+
+## 8. Translations: English and Arabic
+
+- [ ] **Message catalogs:** `app/renderer/src/i18n/en.ts` (source of truth) and `ar.ts`, typed so a missing Arabic
+      key fails `typecheck`. A small `t(key, params)` helper; plurals with `Intl.PluralRules` (Arabic has six plural
+      forms); numbers, sizes and dates with `Intl.NumberFormat` / `Intl.DateTimeFormat`.
+- [ ] **Rule texts from core:** keep English in core as the fallback, and add a stable `messageId` (+ params) to rule
+      titles, why lines, recovery lines and evidence. The renderer translates by id and falls back to English. Core stays
+      host-agnostic.
+- [ ] **Right-to-left:** set `dir="rtl"` on `<html>` for Arabic; replace physical Tailwind classes (`ml-`, `mr-`,
+      `pl-`, `pr-`, `left-`, `right-`, `text-left`) with logical ones (`ms-`, `me-`, `ps-`, `pe-`, `start-`, `end-`,
+      `text-start`); mirror directional icons (chevrons, back arrows). Paths, sizes, commands and versions stay
+      left-to-right inside `<bdi dir="ltr">`.
+- [ ] Main-process text too: dialogs, notifications, the updater, the NSIS installer (`nsis.installerLanguages`).
+- [ ] Language follows the Windows display language, with an override in Settings.
+- [ ] A native speaker reviews every Arabic string before release; the "why" lines matter most.
+
+**Done when:** every page checked in Arabic at 1366×768 and at minimum window size; no clipped or mirrored paths;
+a lint rule or test blocks new physical-direction classes.
+
+## 9. Store compliance pass (in the app)
+
+- [ ] Wording audit: no "speed up", "boost", "optimize", "fix errors" or performance claims anywhere (app, README,
+      listing). Dust already avoids scores and alarms; keep it that way, because Store policy rejects misleading
+      cleaner claims.
+- [ ] A privacy policy page published with GitHub Pages (EN + AR): no data collected; the only network use is GitHub
+      for updates. Link it from Settings.
+- [ ] Settings → About shows the install source (GitHub / Store / winget is the same build, so just "version and
+      update status") and a support link (GitHub Issues).
+- [ ] Silent install works: `Dust-Setup-x.y.z.exe /S` installs per-user with no prompts; silent uninstall works; the
+      app starts non-elevated and works without admin (falls back to the walker).
+
+## 10. Code signing (SignPath)
+
+- [ ] **10a. Apply now** at SignPath Foundation. Requirements we already meet: OSI license (MIT), public repo,
+      builds in GitHub Actions. To add: a "Code signing policy" section in `SECURITY.md` (who can sign, that builds come
+      only from CI on tags), and MFA on the GitHub and SignPath accounts.
+- [ ] Note: the certificate's publisher will read **SignPath Foundation**, not your name. That's expected for their
+      free program.
+- [ ] **10b. Spike:** sign the inner files too, not just the setup. Likely flow: build `win-unpacked` → sign
+      `Dust.exe` (and the uninstaller) via SignPath → `electron-builder --prepackaged` to build NSIS → sign the setup.
+- [ ] **10c.** Wire it into `release.yml` with SignPath's GitHub action; keep `sha256sums.txt`, computed **after**
+      signing.
+- [ ] Remove the SmartScreen warning section from the README once a signed release is out.
+
+## 11. Microsoft Store and winget
+
+- [ ] **Partner Center:** create an individual developer account (check the current fee; registration for
+      individuals was made free). Reserve the name. "Dust" may be taken; fallbacks: "Dust PC Cleaner",
+      "Dust - Disk Cleanup". **Owner to pick.**
+- [ ] **Submission as EXE app:** installer URL = the versioned GitHub release asset; silent switch `/S`; x64;
+      Windows 10/11.
+- [ ] **Listing (EN + AR):** short and long description in Dust's own calm voice, at least 4 screenshots (Home, Clean up,
+      Developer, Apps), Store logos from `app/resources`, category Utilities & tools, privacy URL, support URL, the age
+      rating questionnaire.
+- [ ] **Per release:** update the installer URL in Partner Center. Automate later with the Microsoft Store submission
+      API or `msstore` CLI from `release.yml` (check EXE support first).
+- [ ] **winget:** submit a manifest (`Mohaned178.Dust`) to `microsoft/winget-pkgs` with `wingetcreate`, then automate
+      updates on each tag with a winget releaser action. The Store listing will also appear in winget's `msstore`
+      source.
+
+**2.2 release:** bump to 2.2.0 (first signed build), submit to the Store, update README Install section with Store
+and winget badges.
+
+---
+
+## Order
+
+1. Today, in parallel with everything: **10a** (SignPath application).
+2. 2.1: **0 → 1 → 2 → 3 → 4 → 5 → 6 → 7**. Undo (1) must land before any category that uses the holding area.
+3. 2.2: **8 → 9 → 10b/10c → 11**.
+
+## Open questions for the owner
+
+- Store name if "Dust" is taken.
+- Arabic numerals: Western digits (0–9) or Eastern Arabic (٠–٩) in sizes? Default proposal: follow the Windows region
+  setting via `Intl`.
+- `Windows.old`: OK to rely on Windows' own cleanup if the spike shows our own delete is fragile?
+- Holding-area default retention: 7 days proposed.
