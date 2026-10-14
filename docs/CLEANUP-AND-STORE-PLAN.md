@@ -33,6 +33,139 @@ owner implements the rest from workstream 2 on.
 - Grades follow the existing model: `safe` only when a rule proves the item is rebuildable or worthless; everything
   else is `review` and starts unticked. Nothing new may be preselected without a safe grade.
 
+## Before you start: checks against the code (2026-10-14)
+
+Found by reading the code and testing paths on the reference PC, after workstream 1. Each point says where it bites.
+Read the part for a workstream before starting it.
+
+### Everywhere
+
+- [ ] **Line endings.** There is no `.gitattributes` and `.prettierrc.json` sets no `endOfLine`, so
+      `prettier --write` on a folder rewrites every CRLF file to LF and `git status` lists hundreds of files. Add
+      `.gitattributes` with `* text=auto eol=lf` (and renormalise once in its own commit), or format only the files
+      you changed.
+- [ ] **Bump `RULES_VERSION`** (`core/src/rules/version.ts`) whenever rules are added or changed. That is what shows
+      the "rules changed, scan again" notice on saved scans.
+- [ ] **Bump `SNAPSHOT_SCHEMA_VERSION`** (`core/src/snapshot/schema.ts`) whenever the saved scan's shape changes
+      (5a large files, 6 history, 13 type buckets). Old saved scans are then rejected as `schema-version` and the user
+      has to scan again; say so in the changelog. Bump it once per release, not once per workstream.
+- [ ] **Cleaning deletes synchronously on the main process** (`Cleaner.execute` → `executeItem` → `deletePathTree`).
+      Fine for caches, but a 20 GB `Windows.old` or a large-files clean would freeze the window for minutes. Switch
+      `Cleaner.execute` to `deletePathTreeAsync` (added in workstream 1, same rules) before workstream 2.
+- [ ] **Review items are held, not deleted.** Since workstream 1 every review-grade `delete-path` item is moved to the
+      holding area. Items that must really be deleted after an acknowledgement (`Windows.old`, upgrade leftovers)
+      need an opt-out, e.g. a recovery kind `{ kind: 'irreversible'; reason }` in `core/src/rules/types.ts:11`,
+      accepted by `isValidRecovery` in `plan.ts`, skipped by the holding branch in `Cleaner.execute`, and counted by
+      the renderer's `needsAcknowledgement` so the "cannot be recovered" checkbox appears.
+- [ ] **Admin detection only knows `C:\Windows`.** `needsElevation` (`app/src/main/host/cleanup.ts:48`) misses
+      `C:\ProgramData\...`, `C:\Windows.old` and `C:\$WINDOWS.~BT`. Let a rule mark a match `adminRequired`
+      instead of guessing from the path.
+- [ ] **Relaunch as administrator does not carry the plan.** The Clean dialog calls `relaunchElevated()` with no
+      arguments, so after the restart the user has to open Clean up and choose again. Acceptable, but say it in the
+      "Needs administrator" group.
+- [ ] **Quick clean takes every category except developer projects** (`scopeRules`, `cleanup.ts:61`). Decide per
+      new category; admin-only and review items should stay out of Quick clean.
+- [ ] **Shared types grow required fields → many test fixtures break.** Add new fields to the `make*` fakes in
+      `app/test/renderer/fakes.ts` first. `app/test/ipc-contract.test.ts` counts the IPC channels; update it when
+      adding one.
+- [ ] **Every new string will need Arabic in 2.2.** Give new rules a stable id for each text now (see workstream 8),
+      so they do not need to be found again later.
+
+### Before 2 (Windows leftovers)
+
+- [ ] **Split it.** Ship **2a** now: user crash dumps, WER folders, `Minidump`/`MEMORY.DMP`, thumbnail and icon cache,
+      which are plain `delete-path` items. Ship **2b** after workstream 19 (command actions): Windows Update
+      (needs `wuauserv`/`bits` stopped and started), Delivery Optimization (`Delete-DeliveryOptimizationCache`) and
+      `Windows.old`/upgrade leftovers (irreversible, see above).
+- [ ] **Some folders cannot be read without admin**, so a normal scan has no size for them. Tested as a standard user:
+      `DeliveryOptimization\Cache` and `C:\Windows\Minidump` are `EPERM`; `SoftwareDistribution\Download`,
+      `%LOCALAPPDATA%\CrashDumps`, `ProgramData\...\WER\Report*`, the Explorer thumbnail folder and the NVIDIA/D3D
+      shader caches are readable. Show "Size known after a scan as administrator" rather than 0 B.
+- [ ] Thumbnail and icon caches are locked by Explorer while it runs; expect `skippedLocked`, and word it as normal.
+- [ ] Add a category id in `core/src/rules/types.ts:7` (`CategoryId`), then its name and icon in
+      `app/renderer/src/lib/categories.ts` and its place in `CATEGORY_ORDER` (`lib/clean.ts`); TypeScript lists the rest.
+- [ ] The guard already lets a rule's exact path through inside `C:\Windows` (`exemptExact`), as for `Windows\Temp`.
+      Keep the protected entries for `Installer`, `WinSxS`, `Prefetch` and `Logs\CBS` as explicit tests.
+
+### Before 3 (app and game caches)
+
+- [ ] Rules see only the scan tree, the file system probe and the installed-apps list; they cannot read the registry.
+      Take Steam's folder from its uninstall entry's `installLocation` (in `ctx.installs`), not from `HKCU\...\Valve`.
+- [ ] Spotify `Storage` is review, so it is now held for undo; that is the right behaviour, but the size freed shows
+      up only after the holding period.
+
+### Before 4 (developer caches and build folders)
+
+- [ ] New markers have to travel the whole path: `Marker.kind` (`core/src/model/types.ts:25`), the walker
+      (`dir-scan.ts:87`), the MFT scanner (`mft.ts:612`), the worker batches (`scan/protocol.ts:36`) and the
+      coordinator (`coordinator.ts:144`). The MFT/walker parity test covers the first two only.
+- [ ] Project discovery only looks at `package-json` markers (`core/src/projects/discover.ts:73`) and
+      `DevProject` describes npm projects. Other project types need discovery and restorability per type, not just
+      new markers.
+- [ ] `conda clean --all` is a command, so it waits for workstream 19 like Windows Update.
+
+### Before 5 (large files and duplicates)
+
+- [ ] The heap of largest files is per worker: add it to the worker messages (`scan/protocol.ts`), merge it in the
+      coordinator, and do the same in the MFT worker (`scan/mft-worker.ts`). Saved in the snapshot → schema bump.
+- [ ] **Cloud placeholders:** Node's `fs` does not expose file attributes, but the native enumerator already reads
+      `dwFileAttributes` (`win-enumerator.ts:94`). Record `FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS` (0x400000) and
+      `FILE_ATTRIBUTE_OFFLINE` (0x1000) there; the Node fallback enumerator cannot, so treat its results as "unknown".
+- [ ] Hard links: compare `ino` from `fs.stat(path, { bigint: true })` on demand, only for duplicate candidates.
+- [ ] Deleting large files goes through the holding area, which is on the same drive, so it is instant; but the
+      "freed" figure is 0 until the holding period ends. The dialog already says so.
+
+### Before 6 (scan history and "Freed so far")
+
+- [ ] "Freed so far" must count bytes freed by Clean up **and** by the holding area, both from Empty now and from
+      the startup purge (`holding-host.ts` `empty` and `maintain`).
+
+### Before 7 (low-disk reminder)
+
+- [ ] The `--check-free-space` mode must be handled **before** `app.requestSingleInstanceLock()`
+      (`app/src/main/index.ts`, around line 341) and without creating a window; otherwise it quits when Dust is open.
+- [ ] A notification click does nothing once the process has exited. Keep the process alive while the notification
+      shows, or use a toast that launches Dust (protocol or launch argument).
+- [ ] The NSIS installer has no custom script yet; removing the scheduled task on uninstall needs an
+      `nsis.include` script in `app/electron-builder.yml`. Workstream 12 needs the same script.
+
+### Before 8 (translations)
+
+- [ ] About 30 places use physical direction classes in the renderer (`ml-`, `mr-`, `pl-`, `pr-`, `left-`,
+      `right-`, `text-left`, `text-right`); a rough count, so expect a day of RTL work, not a week.
+- [ ] `formatRelativeTime` builds English plurals by hand (`lib/format.ts`, `plural`); replace it with
+      `Intl.RelativeTimeFormat`.
+
+### Before 10 (code signing)
+
+- [ ] **Do not sign the setup after `latest.yml` is written.** electron-builder records the installer's sha512 in
+      `latest.yml`; signing changes the file, and every auto-update then fails with a checksum mismatch. Either sign
+      inside electron-builder (a custom `win.sign` hook that calls SignPath), or regenerate the sha512 in `latest.yml`
+      after signing.
+- [ ] Set `win.publisherName` to the certificate's subject (`SignPath Foundation`) so `electron-updater` checks that
+      updates are signed by the same publisher. Unsigned 2.0.x installs can still update to the first signed build.
+- [ ] A new certificate starts with no SmartScreen reputation; warnings fade over weeks of downloads, not at once.
+
+### Before 16–18 (app updates, startup, PC health)
+
+- [ ] `Microsoft.WinGet.Client` is not installed by default, and plain `winget upgrade` output is localised and
+      truncates columns, so parsing it breaks on non-English Windows. Treat the module as required (offer to install
+      it, with consent) and hide the feature without it.
+- [ ] Boot time (`Diagnostics-Performance` log), `Get-StorageReliabilityCounter` and some battery classes may need
+      admin. Check each one as a standard user first, the way workstream 2 was checked, and fall back to
+      `powercfg /batteryreport` for the battery.
+
+### Before 19 (command actions)
+
+- [ ] A new `Action` kind has to be accepted in four places: `validateRules` (`core/src/rules/validate.ts`),
+      `isValidRecovery`/`buildPlan` (`plan.ts`), `Cleaner.execute`, and the renderer's `CleanItemPreview.action`
+      type. Workstreams 2b, 4 (conda) and 20–23 depend on it, so it moves ahead of 2b (see "Order").
+
+### Before 21 (WSL compaction)
+
+- [ ] `Optimize-VHD` exists only where the Hyper-V PowerShell module is installed (Pro/Enterprise with Hyper-V);
+      on Home, `diskpart` with `compact vdisk` is the only route, and both need admin.
+
 ## Status legend
 
 `[ ]` todo · `[~]` in progress · `[x]` done and reviewed
@@ -71,7 +204,7 @@ would hit.
       `recover()` settles a crash from whichever side of the rename exists.
 - [x] The Clean dialog says how much is kept and for how long before deleting, and the summary offers **Undo** and
       **Empty now**. Undo refuses an item whose original path is taken again and keeps it held.
-- [x] Home shows "X from recent cleans is kept until <day> · Empty now"; Settings has "Undo after cleaning" with the
+- [x] Home shows "X from recent cleans is kept until `<day>` · Empty now"; Settings has "Undo after cleaning" with the
       day choices and Empty now.
 - [x] Expired sessions are freed 5 s after start (`holding.maintain()`).
 - [x] `.dust-holding` is excluded from every scan. Held bytes leave their category totals right away.
@@ -409,11 +542,14 @@ vdisk`), which needs admin. Warn that running WSL and Docker sessions will be cl
 ## Order
 
 1. Today, in parallel with everything: **10a** (SignPath application).
-2. 2.1: **0 → 1 → 2 → 3 → 4 → 5 → 6 → 7**. Undo (1) must land before any category that uses the holding area.
-3. 2.2: **8 → 9 → 10b/10c → 11**.
-4. 2.3: **12 → 13 → 14**.
-5. 2.4: **15 → 16 → 17 → 18**.
-6. 2.5: **19** first (the others need it), then **20 → 21 → 22 → 23**.
+2. 2.1: **0 → 1** (done), then the "Everywhere" checks that apply (async delete in `Cleaner`, the `irreversible`
+   recovery kind, per-rule `adminRequired`), then **2a → 3 → 4 (without conda) → 5 → 6 → 7**.
+3. Then the base of **19** (command actions), and **2b** (Windows Update, Delivery Optimization, `Windows.old`) and
+   `conda clean` on top of it. This can ship as 2.1.x or join 2.2.
+4. 2.2: **8 → 9 → 10b/10c → 11**.
+5. 2.3: **12 → 13 → 14**.
+6. 2.4: **15 → 16 → 17 → 18**.
+7. 2.5: the rest of **19**, then **20 → 21 → 22 → 23**.
 
 New user-facing text from 2.3 onwards ships in English and Arabic together.
 
