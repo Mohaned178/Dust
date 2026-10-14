@@ -37,6 +37,20 @@ export function needsAcknowledgement(items: ReadonlyArray<CleanItemPreview>): bo
   return items.some((item) => item.grade === 'review' || item.action === 'empty-recycle-bin');
 }
 
+/** Review-grade folders are moved to the holding area (undoable) instead of deleted. */
+export function heldPreviewBytes(items: ReadonlyArray<CleanItemPreview>): number {
+  return items
+    .filter((item) => item.grade === 'review' && item.action === 'delete-path')
+    .reduce((sum, item) => sum + item.bytes, 0);
+}
+
+/** The acknowledgement names what is really at stake: only the Recycle Bin cannot be undone. */
+export function acknowledgementLabel(items: ReadonlyArray<CleanItemPreview>): string {
+  return items.some((item) => item.action === 'empty-recycle-bin')
+    ? 'I understand that some of these items cannot be recovered.'
+    : 'I have checked the items marked Review.';
+}
+
 /** The paths the backend wants acknowledged: every review-grade item in the plan. */
 export function acknowledgementPaths(items: ReadonlyArray<CleanItemPreview>): string[] {
   return items.filter((item) => item.grade === 'review').map((item) => item.path);

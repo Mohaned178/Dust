@@ -11,6 +11,7 @@ import { useDashboardStore } from '../../stores/dashboard';
 import { useResultsStore } from '../../stores/results';
 import { useScanStore } from '../../stores/scan';
 import { Notice } from '../../ui/Notice';
+import { HoldingNotice } from './HoldingNotice';
 import { PageHeader } from '../../ui/PageHeader';
 import { openCleanDialog } from '../cleanup/openClean';
 import { Hero } from './Hero';
@@ -163,6 +164,7 @@ export function HomePage() {
           openCleanDialog(dialogs, { title: 'Quick clean', request: { scope: 'quick' }, scopeNote: QUICK_CLEAN_NOTE })
         }
       />
+      <HoldingNotice />
       <OtherDrives volumes={otherDrives} />
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <StartupTile />

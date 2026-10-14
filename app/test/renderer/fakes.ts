@@ -191,6 +191,7 @@ export function makeCleanReport(overrides: Partial<CleanReport> = {}): CleanRepo
         skippedLocked: 0,
         errorCount: 0,
         restoreCommand: null,
+        heldBytes: 0,
       },
     ],
     deletedBytes: 10_000,
@@ -198,6 +199,8 @@ export function makeCleanReport(overrides: Partial<CleanReport> = {}): CleanRepo
     itemErrors: 0,
     remainingReclaimableBytes: 0,
     cleanedAt: 2,
+    heldBytes: 0,
+    holdSessionId: null,
     ...overrides,
   };
 }
@@ -576,6 +579,15 @@ export function makeApi(overrides: Partial<DustApi> = {}): DustApi {
     getUpdateStatus: async () => ({ phase: 'idle', version: null, percent: null, message: null }),
     checkForUpdates: async () => ({ phase: 'idle', version: null, percent: null, message: null }),
     installUpdate: async () => {},
+    getHolding: async () => ({ sessions: [], totalBytes: 0, retentionDays: 3, retentionChoices: [1, 3, 7, 30] }),
+    undoHolding: async () => ({ ok: true, restored: 0, conflicts: [], failed: 0 }),
+    emptyHolding: async () => ({ ok: true, freedBytes: 0, failed: 0 }),
+    setHoldingRetention: async (days) => ({
+      sessions: [],
+      totalBytes: 0,
+      retentionDays: days,
+      retentionChoices: [1, 3, 7, 30],
+    }),
     onUpdateEvent: () => () => {},
     onUninstallEvent: () => () => {},
     onStartupEvent: () => () => {},

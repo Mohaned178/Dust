@@ -31,6 +31,8 @@ export interface ItemResult extends DeleteOutcome {
   path: string;
   action: PlanItem['action']['kind'];
   plannedBytes: number;
+  /** Bytes moved to the holding area instead of deleted (review items only). */
+  heldBytes?: number;
 }
 
 export interface EmptyRecycleBinResult {

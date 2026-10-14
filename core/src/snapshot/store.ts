@@ -3,6 +3,7 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { SnapshotCorruptError, parseSnapshot } from './schema';
 import type { SnapshotData } from './schema';
+import { DEFAULT_RETENTION_DAYS, RETENTION_DAY_CHOICES } from '../cleaner/holding';
 
 export interface StorePaths {
   snapshotPath: string;
@@ -12,6 +13,8 @@ export interface StorePaths {
 export interface UserPreferences {
   pins: string[];
   appsChangedAt?: number;
+  /** Days a clean stays undoable in the holding area; one of RETENTION_DAY_CHOICES. */
+  holdRetentionDays?: number;
 }
 
 export interface SaveResult {
@@ -100,12 +103,22 @@ export class SnapshotStore {
     return this.writePreferences({ ...this.readPreferences(), appsChangedAt: at });
   }
 
+  getHoldRetentionDays(): number {
+    const value = this.readPreferences().holdRetentionDays;
+    return isRetentionChoice(value) ? value : DEFAULT_RETENTION_DAYS;
+  }
+
+  setHoldRetentionDays(days: number): SaveResult {
+    if (!isRetentionChoice(days)) return { ok: false, error: `unsupported retention: ${days}` };
+    return this.writePreferences({ ...this.readPreferences(), holdRetentionDays: days });
+  }
+
   private readPreferences(): UserPreferences {
     try {
       if (!existsSync(this.paths.userPath)) return { pins: [] };
       const parsed: unknown = JSON.parse(readFileSync(this.paths.userPath, 'utf8'));
       if (typeof parsed !== 'object' || parsed === null) return { pins: [] };
-      const record = parsed as { pins?: unknown; appsChangedAt?: unknown };
+      const record = parsed as { pins?: unknown; appsChangedAt?: unknown; holdRetentionDays?: unknown };
       const pins = Array.isArray(record.pins)
         ? record.pins.filter((pin): pin is string => typeof pin === 'string')
         : [];
@@ -113,6 +126,7 @@ export class SnapshotStore {
       if (typeof record.appsChangedAt === 'number' && Number.isFinite(record.appsChangedAt)) {
         preferences.appsChangedAt = record.appsChangedAt;
       }
+      if (isRetentionChoice(record.holdRetentionDays)) preferences.holdRetentionDays = record.holdRetentionDays;
       return preferences;
     } catch {
       return { pins: [] };
@@ -130,6 +144,10 @@ export class SnapshotStore {
       return { ok: false, error: messageOf(error) };
     }
   }
+}
+
+function isRetentionChoice(value: unknown): value is number {
+  return typeof value === 'number' && (RETENTION_DAY_CHOICES as readonly number[]).includes(value);
 }
 
 function messageOf(error: unknown): string {

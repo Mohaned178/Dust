@@ -51,6 +51,8 @@ function report(items: ItemResult[]): CleanupReport {
     deletedBytes: items.reduce((sum, entry) => sum + entry.deletedBytes, 0),
     skippedLocked: items.reduce((sum, entry) => sum + entry.skippedLocked, 0),
     itemErrors: items.reduce((sum, entry) => sum + entry.errors.length, 0),
+    heldBytes: 0,
+    holdSessionId: null,
   };
 }
 

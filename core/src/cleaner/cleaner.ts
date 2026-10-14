@@ -1,9 +1,11 @@
 import type { Rule, RuleContext } from '../rules/types';
 import { buildPlan } from './plan';
 import type { BuildPlanOptions, CleanupPlan } from './plan';
-import { canonicalizePath } from './guard';
+import { canonicalizePath, checkDeletable } from './guard';
 import { defaultEmptyRecycleBinAsync, executeItem } from './executor';
 import type { EmptyRecycleBinResult, ItemResult } from './executor';
+import type { HoldingStore } from './holding';
+import type { PlanItem } from './plan';
 
 export type PlanTokenErrorCode = 'unknown-plan' | 'consumed-plan' | 'unacknowledged-review' | 'rule-not-in-plan';
 
@@ -19,6 +21,8 @@ export class PlanTokenError extends Error {
 
 export type CleanerOptions = BuildPlanOptions & {
   runEmptyRecycleBin?: () => EmptyRecycleBinResult | Promise<EmptyRecycleBinResult>;
+  /** When set, review-grade paths are moved here (undoable) instead of deleted. */
+  holding?: HoldingStore;
 };
 
 export interface ExecuteOptions {
@@ -34,6 +38,10 @@ export interface CleanupReport {
   deletedBytes: number;
   skippedLocked: number;
   itemErrors: number;
+  /** Bytes moved to the holding area; freed when the session is emptied or expires. */
+  heldBytes: number;
+  /** Holding session to undo or empty, or null when nothing was held. */
+  holdSessionId: string | null;
 }
 
 interface PlanEntry {
@@ -81,6 +89,7 @@ export class Cleaner {
     let deletedBytes = 0;
     let skippedLocked = 0;
     let itemErrors = 0;
+    let heldBytes = 0;
 
     const hasRecycleBinItem = entry.plan.items.some((item) => item.action.kind === 'empty-recycle-bin');
     const recycleBinResult = hasRecycleBinItem
@@ -110,12 +119,16 @@ export class Cleaner {
         continue;
       }
 
-      const result = executeItem(item, {
-        guard: this.options.guard,
-        ...(recycleBinResult === null ? {} : { runEmptyRecycleBin: () => recycleBinResult }),
-      });
+      const result =
+        this.options.holding && item.grade === 'review' && item.action.kind === 'delete-path'
+          ? this.holdItem(item, planId, this.options.holding)
+          : executeItem(item, {
+              guard: this.options.guard,
+              ...(recycleBinResult === null ? {} : { runEmptyRecycleBin: () => recycleBinResult }),
+            });
       items.push(result);
       deletedBytes += result.deletedBytes;
+      heldBytes += result.heldBytes ?? 0;
       skippedLocked += result.skippedLocked;
       itemErrors += result.errors.length;
       // A UI observer's throw must never affect deletion semantics; swallow it.
@@ -134,6 +147,32 @@ export class Cleaner {
       deletedBytes,
       skippedLocked,
       itemErrors,
+      heldBytes,
+      holdSessionId: heldBytes > 0 ? planId : null,
+    };
+  }
+
+  private holdItem(item: PlanItem, sessionId: string, holding: HoldingStore): ItemResult {
+    const base = { ruleId: item.ruleId, path: item.path, action: item.action.kind, plannedBytes: item.bytes };
+    const guardResult = checkDeletable(item.path, { ...(this.options.guard ?? {}), exemptExact: [item.path] });
+    if (!guardResult.allowed) {
+      const code = `GUARD-${(guardResult.reason ?? 'denied').toUpperCase()}`;
+      return { ...base, status: 'failed', deletedBytes: 0, skippedLocked: 0, errors: [{ path: item.path, code }] };
+    }
+    const held = holding.hold(sessionId, item.path, item.bytes);
+    if (held.status === 'held') {
+      return { ...base, status: 'done', deletedBytes: 0, heldBytes: item.bytes, skippedLocked: 0, errors: [] };
+    }
+    if (held.status === 'already-gone') {
+      return { ...base, status: 'already-gone', deletedBytes: 0, skippedLocked: 0, errors: [] };
+    }
+    const code = held.code ?? 'HOLD-FAILED';
+    return {
+      ...base,
+      status: 'failed',
+      deletedBytes: 0,
+      skippedLocked: code === 'HOLD-IN-USE' ? 1 : 0,
+      errors: code === 'HOLD-IN-USE' ? [] : [{ path: item.path, code }],
     };
   }
 }

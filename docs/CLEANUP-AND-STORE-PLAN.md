@@ -4,7 +4,8 @@ Handoff file for releases 2.1 to 2.5. Read this first, then `git log -5` and `gi
 Written 2026-10-14 on branch `feat/ui-overhaul`, from an interview with the owner. It **supersedes workstreams 3, 3b, 5 and
 6** of `docs/ENHANCEMENT-PLAN.md` (developer, startup and PC health work); the rest of that plan still stands.
 
-**Status (2026-10-14):** workstream 0 done except the MFT baseline (needs an administrator shell). Next: workstream 1.
+**Status (2026-10-14):** workstreams 0 and 1 done (MFT baseline still needs an administrator shell; Deep Uninstall
+still recycles). Next: workstream 2 (Windows leftovers).
 Owner action: apply to SignPath (workstream 10a) now, because approval takes weeks and nothing else blocks on it.
 
 ## Decisions (from the interview)
@@ -57,25 +58,32 @@ Without numbers, "no slowdown" can't be checked.
 
 ## 1. Holding area with Undo
 
-Today, unverifiable items go to the Recycle Bin. The Bin has two problems: it has no in-app Undo, and it **silently
-deletes permanently** anything larger than its quota. With large files and duplicates coming (workstream 5), that
-is not acceptable.
+Clean up deleted every item permanently, and only Deep Uninstall used the Recycle Bin. The Bin also has no in-app Undo
+and **silently deletes permanently** anything larger than its quota, which large files and duplicates (workstream 5)
+would hit.
 
-- [ ] Items whose recovery is not `rebuildable`/`junk` (review items, large files, duplicates, uninstall leftovers)
-      are **moved** into a holding folder on the same volume: `%LOCALAPPDATA%\Dust\holding\<session>` for the system
-      drive, `<X>:\.dust-holding\<session>` (hidden) for other drives. A same-volume move is a rename: instant, no copy.
-- [ ] Each session writes a manifest (original path, held path, size, time) using the write-ahead journal pattern
-      already used by Deep Uninstall.
-- [ ] After a clean: a toast with **Undo**, and a "Held for 7 days: 3.2 GB · Empty now" line on Home and in Settings.
-      Undo restores every item of the session to its original path (refuse and report if the path is now taken).
-- [ ] Held space is not freed until emptied. The Clean dialog says so in plain words ("3.2 GB is held for 7 days so
-      you can undo; it is freed on 21 Oct, or now if you empty it").
-- [ ] Purge on app start for sessions older than 7 days (setting: 1, 7 or 30 days, or "free space right away").
-- [ ] Rebuildable caches keep their current behaviour (permanent delete), because freeing space is the point.
-- [ ] The holding folders are on the protected list: never scanned as findings, never shown as cleanable.
+**Decided (2026-10-14):** keep for **3 days** by default; choices 1, 3, 7 or 30 days in Settings.
 
-**Done when:** clean → Undo restores files byte-identical (test with fixtures); purge after the retention period;
-a crash mid-move is recovered from the journal on next start.
+- [x] Review-grade `delete-path` items are **moved** into a holding folder on the same volume
+      (`%LOCALAPPDATA%\Dust\.dust-holding\<session>` on the system drive, `<X>:\.dust-holding\<session>`, hidden,
+      elsewhere). Safe items (caches, temp, rebuildable `node_modules`) are still deleted at once. A failed move never
+      falls back to a permanent delete. (`core/src/cleaner/holding.ts`, `Cleaner({ holding })`)
+- [x] One manifest per session in `%APPDATA%\Dust\holding`, written before each move (`pending` → `held`);
+      `recover()` settles a crash from whichever side of the rename exists.
+- [x] The Clean dialog says how much is kept and for how long before deleting, and the summary offers **Undo** and
+      **Empty now**. Undo refuses an item whose original path is taken again and keeps it held.
+- [x] Home shows "X from recent cleans is kept until <day> · Empty now"; Settings has "Undo after cleaning" with the
+      day choices and Empty now.
+- [x] Expired sessions are freed 5 s after start (`holding.maintain()`).
+- [x] `.dust-holding` is excluded from every scan. Held bytes leave their category totals right away.
+- [ ] Move Deep Uninstall's leftover files from the Recycle Bin to the holding area (it has its own journal and
+      execute path in `core/src/uninstall/execute.ts`).
+- [ ] Emptying runs on the main process, like cleaning already does; a multi-GB purge can pause the window for a
+      moment. Move delete work to a worker when the executor moves.
+- [ ] After an Undo the saved scan does not list the restored items until the next scan; the dialog says so.
+
+**Done when:** clean → Undo restores files byte-identical (core tests); purge after the retention period; a crash
+mid-move is recovered on next start. **Met** for Clean up and Developer; Deep Uninstall still to move.
 
 ## 2. Windows leftovers (new category)
 
@@ -376,7 +384,7 @@ Docker, WSL, git, pnpm and conda clean by running a tool, not by deleting paths.
       Docker Desktop disk; check exact paths on a real machine during the spike.
 - [ ] Show file size vs. space used inside (`wsl -d <distro> df`), so the gain estimate is honest.
 - [ ] Action: `wsl --shutdown`, then compact (`Optimize-VHD` where Hyper-V is available, otherwise `diskpart compact
-    vdisk`), which needs admin. Warn that running WSL and Docker sessions will be closed.
+  vdisk`), which needs admin. Warn that running WSL and Docker sessions will be closed.
 - [ ] Where the installed WSL supports it, also offer `wsl --manage <distro> --set-sparse true`, so the disk gives back
       space automatically from then on.
 
@@ -416,4 +424,3 @@ New user-facing text from 2.3 onwards ships in English and Arabic together.
 - Arabic numerals: Western digits (0–9) or Eastern Arabic (٠–٩) in sizes? Default proposal: follow the Windows region
   setting via `Intl`.
 - `Windows.old`: OK to rely on Windows' own cleanup if the spike shows our own delete is fragile?
-- Holding-area default retention: 7 days proposed.

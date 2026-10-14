@@ -119,6 +119,7 @@ function reportFor(items: CleanItemPreview[], overrides: Partial<CleanReport> = 
       skippedLocked: 0,
       errorCount: 0,
       restoreCommand: null,
+      heldBytes: 0,
     })),
     deletedBytes: items.reduce((sum, item) => sum + item.bytes, 0),
     ...overrides,
@@ -361,6 +362,46 @@ describe('Clean dialog', () => {
     expect(within(dialog).getByText(/Could not be cleaned/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Relaunch as administrator' }));
     expect(relaunchElevated).toHaveBeenCalled();
+  });
+
+  it('says review items are kept for undo, and undoes the clean from the summary', async () => {
+    const user = userEvent.setup();
+    const items = [previewItem(TEMP_A), previewItem(CACHE_REVIEW)];
+    const report = reportFor(items, {
+      deletedBytes: TEMP_A.bytes,
+      heldBytes: CACHE_REVIEW.bytes,
+      holdSessionId: 'plan-1',
+    });
+    report.items[1] = { ...report.items[1]!, deletedBytes: 0, heldBytes: CACHE_REVIEW.bytes };
+    const undoHolding = vi.fn<DustApi['undoHolding']>(async () => ({
+      ok: true,
+      restored: 1,
+      conflicts: [],
+      failed: 0,
+    }));
+    await openResults({
+      previewClean: async () => ({ ok: true, preview: previewFor(items) }),
+      executeClean: async () => ({ ok: true, report }),
+      getHolding: async () => ({
+        sessions: [
+          { id: 'plan-1', createdAt: Date.now(), expiresAt: Date.now() + 3 * 86_400_000, bytes: 300 * MB, items: 1 },
+        ],
+        totalBytes: 300 * MB,
+        retentionDays: 3,
+        retentionChoices: [1, 3, 7, 30],
+      }),
+      undoHolding,
+    });
+    await user.click(screen.getByRole('button', { name: 'Review and clean' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/marked Review is kept for 3 days so you can undo/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'I have checked the items marked Review.' }));
+    await user.click(within(dialog).getByRole('button', { name: /^Delete / }));
+
+    expect(await within(dialog).findByText(/is kept until .* so you can undo this clean/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Undo' }));
+    expect(undoHolding).toHaveBeenCalledWith('plan-1');
+    expect(await within(dialog).findByText(/Restored 1 item to where it was/)).toBeInTheDocument();
   });
 
   it('explains a refused plan and can try again', async () => {

@@ -27,6 +27,9 @@ import type {
   UninstallEvent,
   UninstallExecuteRequest,
   UninstallExecuteResult,
+  HoldingEmptyResult,
+  HoldingState,
+  HoldingUndoResult,
   UninstallLaunchHint,
   UninstallListResult,
   UninstallPreviewOptions,
@@ -78,6 +81,11 @@ const api: DustApi = {
   getUpdateStatus: () => ipcRenderer.invoke(IPC.updatesGet) as Promise<UpdateStatus>,
   checkForUpdates: () => ipcRenderer.invoke(IPC.updatesCheck) as Promise<UpdateStatus>,
   installUpdate: () => ipcRenderer.invoke(IPC.updatesInstall) as Promise<void>,
+  getHolding: () => ipcRenderer.invoke(IPC.holdingGet) as Promise<HoldingState>,
+  undoHolding: (sessionId: string) => ipcRenderer.invoke(IPC.holdingUndo, sessionId) as Promise<HoldingUndoResult>,
+  emptyHolding: (sessionId: string | null) =>
+    ipcRenderer.invoke(IPC.holdingEmpty, sessionId) as Promise<HoldingEmptyResult>,
+  setHoldingRetention: (days: number) => ipcRenderer.invoke(IPC.holdingRetentionSet, days) as Promise<HoldingState>,
   onUpdateEvent: (handler: (status: UpdateStatus) => void) => {
     const listener = (_event: unknown, payload: UpdateStatus) => handler(payload);
     ipcRenderer.on(IPC.updatesEvent, listener);

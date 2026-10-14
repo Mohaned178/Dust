@@ -19,6 +19,14 @@ export { Cleaner, PlanTokenError } from './cleaner/cleaner';
 export type { CleanerOptions, CleanupReport, ExecuteOptions, PlanTokenErrorCode } from './cleaner/cleaner';
 export { executeItem } from './cleaner/executor';
 export type { DeleteError, DeleteOutcome, ItemResult } from './cleaner/executor';
+export {
+  DAY_MS,
+  DEFAULT_RETENTION_DAYS,
+  HOLDING_DIR_NAME,
+  HoldingStore,
+  RETENTION_DAY_CHOICES,
+} from './cleaner/holding';
+export type { EmptyResult, HoldingOptions, HoldingSession, HoldResult, UndoResult } from './cleaner/holding';
 export { deleteUnprotectedPath } from './cleaner/browse-delete';
 export type { BrowseDeleteResult, BrowseDeleteStatus } from './cleaner/browse-delete';
 export { createNodeFsProbe } from './rules/probe';

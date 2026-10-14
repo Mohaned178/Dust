@@ -409,3 +409,32 @@ function makeAppFixture() {
     caution: null,
   };
 }
+
+describe('Home: kept for undo', () => {
+  const kept = {
+    sessions: [{ id: 'p1', createdAt: 1, expiresAt: Date.UTC(2026, 9, 17, 12), bytes: 2 * 1024 ** 3, items: 3 }],
+    totalBytes: 2 * 1024 ** 3,
+    retentionDays: 3,
+    retentionChoices: [1, 3, 7, 30],
+  };
+
+  it('says how much is kept and empties it on request', async () => {
+    const user = userEvent.setup();
+    let state = kept;
+    const emptyHolding = vi.fn<DustApi['emptyHolding']>(async () => {
+      state = { ...kept, sessions: [], totalBytes: 0 };
+      return { ok: true, freedBytes: kept.totalBytes, failed: 0 };
+    });
+    renderHome({ getHolding: async () => state, emptyHolding });
+    expect(await screen.findByText(/2(\.0)? GB from recent cleans is kept until/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Empty now' }));
+    expect(emptyHolding).toHaveBeenCalledWith(null);
+    await waitFor(() => expect(screen.queryByText(/from recent cleans is kept/)).not.toBeInTheDocument());
+  });
+
+  it('shows nothing when no clean can be undone', async () => {
+    renderHome();
+    await screen.findByRole('heading', { level: 1 });
+    expect(screen.queryByText(/from recent cleans is kept/)).not.toBeInTheDocument();
+  });
+});

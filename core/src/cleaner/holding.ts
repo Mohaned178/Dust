@@ -1,0 +1,402 @@
+import { execFile } from 'node:child_process';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join, normalize, parse } from 'node:path';
+import { deletePathTree } from './executor';
+import type { DeleteError } from './executor';
+
+// The holding area keeps review-grade deletions for a few days so a clean can
+// be undone. Items are moved, not copied: the holding folder is on the same
+// volume as the item (%LOCALAPPDATA%\Dust\.dust-holding on the system drive,
+// <X>:\.dust-holding elsewhere), so a hold is one rename and costs no space
+// or time. The space is freed when the session is emptied or expires.
+//
+// Every session has a manifest written before each move (write-ahead): an
+// entry is recorded as `pending`, the rename runs, then it becomes `held`.
+// After a crash, recover() settles pending entries by looking at which side
+// of the rename exists. Nothing is ever deleted without going through
+// empty(), and a failed move never falls back to a permanent delete.
+
+export const HOLDING_DIR_NAME = '.dust-holding';
+export const HOLDING_MANIFEST_VERSION = 1;
+export const DEFAULT_RETENTION_DAYS = 3;
+export const RETENTION_DAY_CHOICES = [1, 3, 7, 30] as const;
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+export type HoldEntryState = 'pending' | 'held' | 'restored' | 'purged';
+
+export interface HoldEntry {
+  original: string;
+  held: string;
+  bytes: number;
+  state: HoldEntryState;
+}
+
+export interface HoldManifest {
+  v: number;
+  id: string;
+  createdAt: number;
+  entries: HoldEntry[];
+}
+
+export interface HoldingSession {
+  id: string;
+  createdAt: number;
+  bytes: number;
+  items: number;
+}
+
+export type HoldStatus = 'held' | 'already-gone' | 'failed';
+
+export interface HoldResult {
+  status: HoldStatus;
+  code?: string;
+}
+
+export interface UndoResult {
+  restored: number;
+  restoredBytes: number;
+  /** Original paths that exist again, so the held copy was left in place. */
+  conflicts: string[];
+  errors: DeleteError[];
+}
+
+export interface EmptyResult {
+  freedBytes: number;
+  errors: DeleteError[];
+}
+
+export interface HoldingOptions {
+  /** Folder for the session manifests, e.g. %APPDATA%\Dust\holding. */
+  manifestDir: string;
+  /** Holding folder on the system drive, e.g. %LOCALAPPDATA%\Dust\.dust-holding. */
+  systemHoldingRoot: string;
+  now?: () => number;
+  /** Marks a newly created <X>:\.dust-holding folder hidden; best effort. */
+  hide?: (path: string) => void;
+}
+
+const DRIVE_ROOT = /^[a-z]:\\$/i;
+const SESSION_ID = /^[A-Za-z0-9-]{1,64}$/;
+const LOCKED_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
+
+export class HoldingStore {
+  private readonly manifestDir: string;
+  private readonly systemHoldingRoot: string;
+  private readonly now: () => number;
+  private readonly hide: (path: string) => void;
+
+  constructor(options: HoldingOptions) {
+    this.manifestDir = normalize(options.manifestDir);
+    this.systemHoldingRoot = normalize(options.systemHoldingRoot);
+    this.now = options.now ?? Date.now;
+    this.hide = options.hide ?? hideWithAttrib;
+  }
+
+  /** The holding folder on the same volume as `path`, or null for paths that cannot be held (UNC, relative). */
+  holdingRootFor(path: string): string | null {
+    const root = parse(normalize(path)).root;
+    if (!DRIVE_ROOT.test(root)) return null;
+    if (root.toLowerCase() === parse(this.systemHoldingRoot).root.toLowerCase()) return this.systemHoldingRoot;
+    return join(root, HOLDING_DIR_NAME);
+  }
+
+  hold(sessionId: string, path: string, bytes: number): HoldResult {
+    assertSessionId(sessionId);
+    const original = normalize(path);
+    const root = this.holdingRootFor(original);
+    if (root === null) return { status: 'failed', code: 'HOLD-UNSUPPORTED-PATH' };
+
+    try {
+      lstatSync(original);
+    } catch (error) {
+      return codeOf(error) === 'ENOENT' ? { status: 'already-gone' } : { status: 'failed', code: codeOf(error) };
+    }
+
+    const manifest = this.read(sessionId) ?? {
+      v: HOLDING_MANIFEST_VERSION,
+      id: sessionId,
+      createdAt: this.now(),
+      entries: [],
+    };
+    const sessionDir = join(root, sessionId);
+    const held = join(sessionDir, `${manifest.entries.length}-${basename(original)}`);
+    const entry: HoldEntry = { original, held, bytes, state: 'pending' };
+
+    try {
+      this.ensureHoldingRoot(root);
+      mkdirSync(sessionDir, { recursive: true });
+      manifest.entries.push(entry);
+      this.write(manifest);
+    } catch (error) {
+      return { status: 'failed', code: `HOLD-${codeOf(error)}` };
+    }
+
+    try {
+      renameSync(original, held);
+    } catch (error) {
+      manifest.entries.pop();
+      this.writeOrRemove(manifest);
+      const code = codeOf(error);
+      return { status: 'failed', code: LOCKED_CODES.has(code) ? 'HOLD-IN-USE' : `HOLD-${code}` };
+    }
+
+    entry.state = 'held';
+    try {
+      this.write(manifest);
+    } catch {
+      /* the entry stays pending; recover() settles it from the file system */
+    }
+    return { status: 'held' };
+  }
+
+  list(): HoldingSession[] {
+    const sessions: HoldingSession[] = [];
+    for (const manifest of this.readAll()) {
+      const held = manifest.entries.filter((entry) => entry.state === 'held');
+      if (held.length === 0) continue;
+      sessions.push({
+        id: manifest.id,
+        createdAt: manifest.createdAt,
+        bytes: held.reduce((sum, entry) => sum + entry.bytes, 0),
+        items: held.length,
+      });
+    }
+    return sessions.sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  undo(sessionId: string): UndoResult {
+    assertSessionId(sessionId);
+    const result: UndoResult = { restored: 0, restoredBytes: 0, conflicts: [], errors: [] };
+    const manifest = this.read(sessionId);
+    if (!manifest) return result;
+
+    for (const entry of manifest.entries) {
+      if (entry.state !== 'held') continue;
+      if (existsSync(entry.original)) {
+        result.conflicts.push(entry.original);
+        continue;
+      }
+      try {
+        mkdirSync(dirname(entry.original), { recursive: true });
+        renameSync(entry.held, entry.original);
+        entry.state = 'restored';
+        result.restored += 1;
+        result.restoredBytes += entry.bytes;
+      } catch (error) {
+        result.errors.push({ path: entry.original, code: codeOf(error) });
+      }
+    }
+    this.settle(manifest);
+    return result;
+  }
+
+  empty(sessionId: string): EmptyResult {
+    assertSessionId(sessionId);
+    const result: EmptyResult = { freedBytes: 0, errors: [] };
+    const manifest = this.read(sessionId);
+    if (!manifest) return result;
+
+    for (const entry of manifest.entries) {
+      if (entry.state !== 'held') continue;
+      const outcome = deletePathTree(entry.held);
+      result.freedBytes += outcome.deletedBytes;
+      if (outcome.status === 'done' || outcome.status === 'already-gone') {
+        entry.state = 'purged';
+      } else {
+        result.errors.push(...outcome.errors);
+        if (outcome.skippedLocked > 0) result.errors.push({ path: entry.held, code: 'LOCKED' });
+      }
+    }
+    this.settle(manifest);
+    return result;
+  }
+
+  emptyAll(): EmptyResult {
+    const total: EmptyResult = { freedBytes: 0, errors: [] };
+    for (const session of this.list()) {
+      const result = this.empty(session.id);
+      total.freedBytes += result.freedBytes;
+      total.errors.push(...result.errors);
+    }
+    return total;
+  }
+
+  /** Empties every session older than `retentionDays`. */
+  purgeExpired(retentionDays: number): EmptyResult {
+    const cutoff = this.now() - retentionDays * DAY_MS;
+    const total: EmptyResult = { freedBytes: 0, errors: [] };
+    for (const session of this.list()) {
+      if (session.createdAt > cutoff) continue;
+      const result = this.empty(session.id);
+      total.freedBytes += result.freedBytes;
+      total.errors.push(...result.errors);
+    }
+    return total;
+  }
+
+  /** Settles entries left `pending` by a crash between the manifest write and the rename. */
+  recover(): number {
+    let settled = 0;
+    for (const manifest of this.readAll()) {
+      let changed = false;
+      for (const entry of manifest.entries) {
+        if (entry.state !== 'pending') continue;
+        const heldExists = existsSync(entry.held);
+        const originalExists = existsSync(entry.original);
+        entry.state = heldExists && !originalExists ? 'held' : 'restored';
+        changed = true;
+        settled += 1;
+      }
+      if (changed) this.settle(manifest);
+    }
+    return settled;
+  }
+
+  private ensureHoldingRoot(root: string): void {
+    if (existsSync(root)) return;
+    mkdirSync(root, { recursive: true });
+    if (root !== this.systemHoldingRoot) this.hide(root);
+  }
+
+  /** Saves the manifest, or removes the session once nothing is held any more. */
+  private settle(manifest: HoldManifest): void {
+    if (manifest.entries.some((entry) => entry.state === 'held' || entry.state === 'pending')) {
+      this.write(manifest);
+      return;
+    }
+    this.remove(manifest);
+  }
+
+  private writeOrRemove(manifest: HoldManifest): void {
+    try {
+      if (manifest.entries.length === 0) this.remove(manifest);
+      else this.write(manifest);
+    } catch {
+      /* recover() settles anything left behind */
+    }
+  }
+
+  private remove(manifest: HoldManifest): void {
+    const roots = new Set(manifest.entries.map((entry) => dirname(entry.held)));
+    for (const sessionDir of roots) {
+      try {
+        // Only removes the folder when it is empty, so nothing still held is lost.
+        if (readdirSync(sessionDir).length === 0) rmdirSync(sessionDir);
+      } catch {
+        /* already gone */
+      }
+    }
+    rmSync(this.manifestPath(manifest.id), { force: true });
+  }
+
+  private manifestPath(sessionId: string): string {
+    return join(this.manifestDir, `${sessionId}.json`);
+  }
+
+  private read(sessionId: string): HoldManifest | null {
+    let raw: string;
+    try {
+      raw = readFileSync(this.manifestPath(sessionId), 'utf8');
+    } catch {
+      return null;
+    }
+    return parseManifest(raw);
+  }
+
+  private readAll(): HoldManifest[] {
+    let names: string[];
+    try {
+      names = readdirSync(this.manifestDir);
+    } catch {
+      return [];
+    }
+    const manifests: HoldManifest[] = [];
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      const id = name.slice(0, -'.json'.length);
+      if (!SESSION_ID.test(id)) continue;
+      const manifest = this.read(id);
+      if (manifest && manifest.id === id) manifests.push(manifest);
+    }
+    return manifests;
+  }
+
+  private write(manifest: HoldManifest): void {
+    mkdirSync(this.manifestDir, { recursive: true });
+    const target = this.manifestPath(manifest.id);
+    const temp = `${target}.tmp`;
+    writeFileSync(temp, `${JSON.stringify(manifest)}\n`, 'utf8');
+    renameSync(temp, target);
+  }
+}
+
+export function parseManifest(raw: string): HoldManifest | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const record = value as Record<string, unknown>;
+  if (
+    record.v !== HOLDING_MANIFEST_VERSION ||
+    typeof record.id !== 'string' ||
+    typeof record.createdAt !== 'number' ||
+    !Array.isArray(record.entries)
+  ) {
+    return null;
+  }
+  const states: readonly string[] = ['pending', 'held', 'restored', 'purged'];
+  const entries: HoldEntry[] = [];
+  for (const item of record.entries as unknown[]) {
+    if (typeof item !== 'object' || item === null) return null;
+    const entry = item as Record<string, unknown>;
+    if (
+      typeof entry.original !== 'string' ||
+      typeof entry.held !== 'string' ||
+      typeof entry.bytes !== 'number' ||
+      typeof entry.state !== 'string' ||
+      !states.includes(entry.state)
+    ) {
+      return null;
+    }
+    entries.push({
+      original: entry.original,
+      held: entry.held,
+      bytes: entry.bytes,
+      state: entry.state as HoldEntryState,
+    });
+  }
+  return { v: HOLDING_MANIFEST_VERSION, id: record.id, createdAt: record.createdAt, entries };
+}
+
+function assertSessionId(sessionId: string): void {
+  if (!SESSION_ID.test(sessionId)) throw new Error(`invalid holding session id: ${sessionId}`);
+}
+
+function hideWithAttrib(path: string): void {
+  if (process.platform !== 'win32') return;
+  const attrib = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'attrib.exe');
+  execFile(attrib, ['+h', path], { windowsHide: true, timeout: 10_000 }, () => {
+    /* best effort: a visible folder is harmless */
+  });
+}
+
+function codeOf(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === 'string') return code;
+  }
+  return 'UNKNOWN';
+}

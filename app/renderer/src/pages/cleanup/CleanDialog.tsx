@@ -9,10 +9,12 @@ import type {
 } from '../../../../src/shared/ipc';
 import { useApi } from '../../lib/api';
 import {
+  acknowledgementLabel,
   acknowledgementPaths,
   cleanErrorMessage,
   groupPreviewByCategory,
   groupResultsByCategory,
+  heldPreviewBytes,
   needsAcknowledgement,
   newCleanId,
   recoveryNote,
@@ -20,11 +22,12 @@ import {
   resultStatusText,
 } from '../../lib/clean';
 import { categoryName } from '../../lib/categories';
-import { formatBytes, formatCount } from '../../lib/format';
+import { formatBytes, formatCount, formatDay } from '../../lib/format';
 import { useCleanStore } from '../../stores/clean';
 import { useCleanupStore } from '../../stores/cleanup';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useDevStore } from '../../stores/dev';
+import { refreshHolding, useHoldingStore } from '../../stores/holding';
 import { useScanStore } from '../../stores/scan';
 import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Checkbox';
@@ -187,6 +190,89 @@ function DriveLine({ label, use }: { label: string; use: DriveUse }) {
   );
 }
 
+type HeldStep =
+  | { kind: 'idle' }
+  | { kind: 'working' }
+  | { kind: 'undone'; restored: number; conflicts: number; failed: number }
+  | { kind: 'emptied'; freedBytes: number; failed: number }
+  | { kind: 'error'; message: string };
+
+/** What the clean moved to the holding area, with Undo and Empty now. */
+function HeldSection({ report }: { report: CleanReport }) {
+  const api = useApi();
+  const holding = useHoldingStore((state) => state.state);
+  const [step, setStep] = useState<HeldStep>({ kind: 'idle' });
+  const sessionId = report.holdSessionId!;
+  const expiresAt = holding?.sessions.find((session) => session.id === sessionId)?.expiresAt ?? null;
+
+  const undo = async () => {
+    setStep({ kind: 'working' });
+    try {
+      const result = await api.undoHolding(sessionId);
+      setStep({ kind: 'undone', restored: result.restored, conflicts: result.conflicts.length, failed: result.failed });
+    } catch {
+      setStep({
+        kind: 'error',
+        message: 'Dust could not undo the clean. The items are still kept, so you can try again.',
+      });
+    }
+    void refreshHolding(api);
+  };
+
+  const empty = async () => {
+    setStep({ kind: 'working' });
+    try {
+      const result = await api.emptyHolding(sessionId);
+      setStep({ kind: 'emptied', freedBytes: result.freedBytes, failed: result.failed });
+      await refreshAfterClean(api, report.root);
+    } catch {
+      setStep({ kind: 'error', message: 'Dust could not free that space. The items are still kept.' });
+    }
+    void refreshHolding(api);
+  };
+
+  let text: string;
+  switch (step.kind) {
+    case 'undone':
+      text =
+        step.restored === 0
+          ? 'Nothing was restored.'
+          : `Restored ${formatCount(step.restored)} ${step.restored === 1 ? 'item' : 'items'} to where ${step.restored === 1 ? 'it was' : 'they were'}. Scan again to see ${step.restored === 1 ? 'it' : 'them'} in Clean up.`;
+      if (step.conflicts > 0)
+        text += ` ${formatCount(step.conflicts)} stayed kept because something new is in their place.`;
+      if (step.failed > 0) text += ` ${formatCount(step.failed)} could not be moved back and stay kept.`;
+      break;
+    case 'emptied':
+      text = `${formatBytes(step.freedBytes)} freed.`;
+      if (step.failed > 0) text += ` ${formatCount(step.failed)} items are in use and stay kept for now.`;
+      break;
+    case 'error':
+      text = step.message;
+      break;
+    default:
+      text = `${formatBytes(report.heldBytes)} is kept ${expiresAt === null ? 'for a few days' : `until ${formatDay(expiresAt)}`} so you can undo this clean. That space is freed then, or now if you empty it.`;
+  }
+
+  const finished = step.kind === 'undone' || step.kind === 'emptied';
+  return (
+    <section aria-label="Kept for undo" className="flex flex-col gap-2 rounded-control bg-canvas p-3">
+      <p className="text-body" role="status">
+        {text}
+      </p>
+      {finished ? null : (
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" loading={step.kind === 'working'} onClick={() => void undo()}>
+            Undo
+          </Button>
+          <Button variant="secondary" disabled={step.kind === 'working'} onClick={() => void empty()}>
+            Empty now
+          </Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function Summary({
   preview,
   report,
@@ -210,6 +296,7 @@ function Summary({
           <p className="text-body text-ink-2">freed</p>
         </div>
       </div>
+      {report.heldBytes > 0 && report.holdSessionId !== null ? <HeldSection report={report} /> : null}
       {drive.before !== null || drive.after !== null ? (
         <div className="flex flex-col gap-3">
           {drive.before !== null ? <DriveLine label="Before" use={drive.before} /> : null}
@@ -221,7 +308,7 @@ function Summary({
           <li key={category} className="flex items-center justify-between gap-3 text-body">
             <span>{categoryName(category)}</span>
             <span className="font-semibold tabular-nums">
-              {formatBytes(items.reduce((sum, item) => sum + item.deletedBytes, 0))}
+              {formatBytes(items.reduce((sum, item) => sum + item.deletedBytes + item.heldBytes, 0))}
             </span>
           </li>
         ))}
@@ -320,6 +407,12 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
     safeRef.current?.focus();
   }, [step.kind]);
 
+  // The retention period, for the "kept until" lines.
+  useEffect(() => {
+    void refreshHolding(api);
+  }, [api]);
+  const retentionDays = useHoldingStore((state) => state.state?.retentionDays ?? null);
+
   const quickProgress = useScanStore((state) => state.quickProgress);
   const cleanRun = useCleanStore((state) => (step.kind === 'deleting' ? state.runs[step.cleanId] : undefined));
 
@@ -393,6 +486,7 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
     case 'plan': {
       const { preview } = step;
       const needsAck = needsAcknowledgement(preview.items);
+      const heldBytes = heldPreviewBytes(preview.items);
       const adminItems = preview.items.filter((item) => item.adminRequired).length;
       const sourcePrefix = preview.source === 'live' ? 'Based on the scan from ' : 'Based on the saved scan from ';
       description = scopeNote;
@@ -419,6 +513,13 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
               </>
             )}
           </p>
+          {heldBytes > 0 ? (
+            <Notice>
+              {formatBytes(heldBytes)} marked Review is kept for{' '}
+              {retentionDays === null ? 'a few days' : `${retentionDays} ${retentionDays === 1 ? 'day' : 'days'}`} so
+              you can undo. That space is freed afterwards, or sooner if you empty it.
+            </Notice>
+          ) : null}
           {preview.refused.length > 0 ? <RefusedItems refused={preview.refused} /> : null}
           {adminItems > 0 ? (
             <Notice
@@ -435,7 +536,7 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
             <Checkbox
               checked={acknowledged}
               onCheckedChange={setAcknowledged}
-              label="I understand that some of these items cannot be recovered."
+              label={acknowledgementLabel(preview.items)}
             />
           ) : null}
           {problem !== null ? <Notice variant="warning">{problem}</Notice> : null}

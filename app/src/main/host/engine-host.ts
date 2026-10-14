@@ -24,6 +24,7 @@ import {
   volumeRootOf,
 } from '@dust/core';
 import type {
+  HoldingStore,
   CacheFinding,
   CleanupPlan,
   CleanupReport as CoreCleanupReport,
@@ -153,6 +154,8 @@ export interface EngineHostDeps {
     options: { recycleBin?: { enumerate?: () => RecycleBinInfo | Promise<RecycleBinInfo> } },
   ) => Rule[];
   createCleaner?: () => Cleaner;
+  /** Review-grade cleanups are moved here (undoable) instead of deleted. */
+  holding?: HoldingStore;
   quickRoot?: () => string;
   listInstalledApps?: () => Promise<InstalledAppsSnapshot>;
   startup?: StartupService;
@@ -317,7 +320,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
   const uninstallService: UninstallService =
     deps.uninstall ??
     (deps.uninstallDeps === undefined ? unavailableUninstall : createUninstallService({ ...deps.uninstallDeps, lock }));
-  const cleaner = deps.createCleaner?.() ?? new Cleaner({ guard, now });
+  const cleaner = deps.createCleaner?.() ?? new Cleaner({ guard, now, holding: deps.holding });
 
   function onSystemDrive(path: string): boolean {
     const volume = volumeRootOf(path);

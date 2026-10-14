@@ -13,6 +13,7 @@ describe('createExclusionPredicate', () => {
     expect(isExcluded(join(base, 'hiberfil.sys'))).toBe(true);
     expect(isExcluded(join(base, 'swapfile.sys'))).toBe(true);
     expect(isExcluded(join(base, 'System Volume Information'))).toBe(true);
+    expect(isExcluded(join(base, '.dust-holding'))).toBe(true);
   });
 
   it('does not exclude ordinary files', () => {

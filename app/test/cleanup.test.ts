@@ -306,11 +306,13 @@ describe('toCleanReport and subtractCategories', () => {
         deletedBytes: 14,
         skippedLocked: 1,
         itemErrors: 0,
+        heldBytes: 0,
+        holdSessionId: null,
       },
       0,
     );
 
-    expect(report.items[0]).toMatchObject({ category: 'temp', restoreCommand: null });
+    expect(report.items[0]).toMatchObject({ category: 'temp', restoreCommand: null, heldBytes: 0 });
     expect(report.items[1]).toMatchObject({ category: 'npm-projects', restoreCommand: 'npm ci', skippedLocked: 1 });
     expect(report).toMatchObject({ scope: 'dev', remainingReclaimableBytes: 0, cleanedAt: 2 });
   });
@@ -334,6 +336,7 @@ describe('toCleanReport and subtractCategories', () => {
           skippedLocked: 0,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
         {
           ruleId: 'system-temp',
@@ -346,6 +349,7 @@ describe('toCleanReport and subtractCategories', () => {
           skippedLocked: 1,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
       ],
       deletedBytes: 14,
@@ -353,6 +357,8 @@ describe('toCleanReport and subtractCategories', () => {
       itemErrors: 0,
       remainingReclaimableBytes: 0,
       cleanedAt: 2,
+      heldBytes: 0,
+      holdSessionId: null,
     };
 
     const updated = subtractCategories(
@@ -386,6 +392,7 @@ describe('toCleanReport and subtractCategories', () => {
           skippedLocked: 0,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
       ],
       deletedBytes: 0,
@@ -393,6 +400,8 @@ describe('toCleanReport and subtractCategories', () => {
       itemErrors: 0,
       remainingReclaimableBytes: 0,
       cleanedAt: 2,
+      heldBytes: 0,
+      holdSessionId: null,
     };
 
     const updated = subtractCategories([{ ruleId: 'system-temp', category: 'temp', bytes: 30, items: 3 }], coreReport);
@@ -419,6 +428,7 @@ describe('toCleanReport and subtractCategories', () => {
           skippedLocked: 0,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
         {
           ruleId: 'system-temp',
@@ -431,6 +441,7 @@ describe('toCleanReport and subtractCategories', () => {
           skippedLocked: 1,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
       ],
       deletedBytes: 13,
@@ -438,6 +449,8 @@ describe('toCleanReport and subtractCategories', () => {
       itemErrors: 0,
       remainingReclaimableBytes: 0,
       cleanedAt: 2,
+      heldBytes: 0,
+      holdSessionId: null,
     };
 
     const updated = subtractCategories([{ ruleId: 'system-temp', category: 'temp', bytes: 30, items: 3 }], coreReport);
@@ -464,6 +477,7 @@ describe('toCleanReport and subtractCategories', () => {
           skippedLocked: 0,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
         {
           ruleId: 'system-temp',
@@ -476,6 +490,7 @@ describe('toCleanReport and subtractCategories', () => {
           skippedLocked: 1,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
         {
           ruleId: 'npm-cache',
@@ -488,6 +503,7 @@ describe('toCleanReport and subtractCategories', () => {
           skippedLocked: 0,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
       ],
       deletedBytes: 14,
@@ -495,6 +511,8 @@ describe('toCleanReport and subtractCategories', () => {
       itemErrors: 0,
       remainingReclaimableBytes: 0,
       cleanedAt: 2,
+      heldBytes: 0,
+      holdSessionId: null,
     };
 
     const updated = subtractCategories(

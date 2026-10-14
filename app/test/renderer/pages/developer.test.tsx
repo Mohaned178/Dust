@@ -247,6 +247,7 @@ describe('Developer: cleaning', () => {
             skippedLocked: 0,
             errorCount: 0,
             restoreCommand: 'npm ci',
+            heldBytes: 0,
           },
         ],
         deletedBytes: 100 * MB,
@@ -287,7 +288,7 @@ describe('Developer: cleaning', () => {
     const dialog = await screen.findByRole('dialog');
     const confirm = await within(dialog).findByRole('button', { name: 'Delete 100 MB' });
     expect(confirm).toBeDisabled();
-    await user.click(within(dialog).getByRole('checkbox', { name: /cannot be recovered/ }));
+    await user.click(within(dialog).getByRole('checkbox', { name: /checked the items marked Review/ }));
     expect(confirm).toBeEnabled();
   });
 });

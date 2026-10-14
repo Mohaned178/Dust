@@ -74,4 +74,12 @@ export class VolumeSnapshotStore implements SnapshotStoreLike {
   markAppsChanged(at?: number): SaveResult {
     return this.storeFor(undefined).markAppsChanged(at);
   }
+
+  getHoldRetentionDays(): number {
+    return this.storeFor(undefined).getHoldRetentionDays();
+  }
+
+  setHoldRetentionDays(days: number): SaveResult {
+    return this.storeFor(undefined).setHoldRetentionDays(days);
+  }
 }

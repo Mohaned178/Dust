@@ -70,7 +70,9 @@ export function applyCleanupReport(
 ): SnapshotData {
   const freedByRule = new Map<string, number>();
   for (const item of report.items) {
-    freedByRule.set(item.ruleId, (freedByRule.get(item.ruleId) ?? 0) + item.deletedBytes);
+    // Held bytes leave the category too: the item is gone from its place even though its space is freed later.
+    const gone = item.deletedBytes + (item.heldBytes ?? 0);
+    freedByRule.set(item.ruleId, (freedByRule.get(item.ruleId) ?? 0) + gone);
   }
   void categoriesByRuleId;
   const categories = snapshot.categories.map((entry) => {

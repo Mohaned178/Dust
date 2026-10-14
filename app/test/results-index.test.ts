@@ -144,6 +144,7 @@ describe('after a clean', () => {
           skippedLocked: 0,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
       ],
       deletedBytes: 100,
@@ -151,6 +152,8 @@ describe('after a clean', () => {
       itemErrors: 0,
       remainingReclaimableBytes: 0,
       cleanedAt: 0,
+      heldBytes: 0,
+      holdSessionId: null,
     };
     const after = applyCleanReport(rows, report);
     expect(topContributors(after).temp).toEqual([]);

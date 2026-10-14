@@ -47,6 +47,10 @@ export const IPC = {
   updatesCheck: 'dust:updates:check',
   updatesInstall: 'dust:updates:install',
   updatesEvent: 'dust:updates:event',
+  holdingGet: 'dust:holding:get',
+  holdingUndo: 'dust:holding:undo',
+  holdingEmpty: 'dust:holding:empty',
+  holdingRetentionSet: 'dust:holding:retention',
 } as const;
 
 export type { RemovalReport, StartupSource, SystemInfoLive, SystemInfoStatic };
@@ -227,6 +231,8 @@ export interface CleanItemResult {
   skippedLocked: number;
   errorCount: number;
   restoreCommand: string | null;
+  /** Bytes moved to the holding area (undoable) instead of deleted. */
+  heldBytes: number;
 }
 
 export interface CleanReport {
@@ -241,6 +247,39 @@ export interface CleanReport {
   itemErrors: number;
   remainingReclaimableBytes: number;
   cleanedAt: number;
+  /** Bytes moved to the holding area; freed when the session is emptied or expires. */
+  heldBytes: number;
+  /** Holding session to undo, or null when nothing was held. */
+  holdSessionId: string | null;
+}
+
+export interface HoldingSessionInfo {
+  id: string;
+  createdAt: number;
+  expiresAt: number;
+  bytes: number;
+  items: number;
+}
+
+export interface HoldingState {
+  sessions: HoldingSessionInfo[];
+  totalBytes: number;
+  retentionDays: number;
+  retentionChoices: number[];
+}
+
+export interface HoldingUndoResult {
+  ok: boolean;
+  restored: number;
+  /** Original paths that exist again; those items stay held. */
+  conflicts: string[];
+  failed: number;
+}
+
+export interface HoldingEmptyResult {
+  ok: boolean;
+  freedBytes: number;
+  failed: number;
 }
 
 export type CleanExecuteResult =
@@ -578,6 +617,10 @@ export interface DustApi {
   getUpdateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<UpdateStatus>;
   installUpdate(): Promise<void>;
+  getHolding(): Promise<HoldingState>;
+  undoHolding(sessionId: string): Promise<HoldingUndoResult>;
+  emptyHolding(sessionId: string | null): Promise<HoldingEmptyResult>;
+  setHoldingRetention(days: number): Promise<HoldingState>;
   onUpdateEvent(handler: (status: UpdateStatus) => void): () => void;
   onUninstallEvent(handler: (event: UninstallEvent) => void): () => void;
   onStartupEvent(handler: (event: StartupDetailsEvent) => void): () => void;

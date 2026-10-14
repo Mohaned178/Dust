@@ -178,6 +178,7 @@ describe('event bridge', () => {
       skippedLocked: 0,
       errorCount: 0,
       restoreCommand: null,
+      heldBytes: 0,
     });
     rig.scan.emit({ type: 'clean-item', cleanId: 'c1', item: item('C:\\a') });
     rig.scan.emit({ type: 'clean-item', cleanId: 'c1', item: item('C:\\b') });

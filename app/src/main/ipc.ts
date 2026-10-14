@@ -4,6 +4,7 @@ import type {
   CleanExecuteRequest,
   CleanPreviewRequest,
   FolderChildrenOptions,
+  HoldingState,
   ResultsSearchOptions,
   ScanEvent,
   StartupLaunchHint,
@@ -14,6 +15,7 @@ import type {
   UpdateStatus,
 } from '../shared/ipc';
 import type { EngineHost } from './host/engine-host';
+import type { HoldingService } from './host/holding-host';
 import { instrument } from './host/instrument';
 
 export interface IpcRegistrar {
@@ -37,6 +39,7 @@ export interface UpdateActions {
 }
 
 const IDLE_UPDATE_STATUS: UpdateStatus = { phase: 'idle', version: null, percent: null, message: null };
+const EMPTY_HOLDING: HoldingState = { sessions: [], totalBytes: 0, retentionDays: 3, retentionChoices: [1, 3, 7, 30] };
 
 const timingEnabled = process.env.DUST_TIMING === '1';
 let timingLogPath: string | null = null;
@@ -95,6 +98,7 @@ export function registerIpcHandlers(
   getStartupLaunchHint: () => StartupLaunchHint | null = () => null,
   getUninstallLaunchHint: () => UninstallLaunchHint | null = () => null,
   updates: UpdateActions | null = null,
+  holding: HoldingService | null = null,
 ): () => void {
   registrar.handle(IPC.dashboardGet, () => timed('dashboardGet', () => host.getDashboard()));
   registrar.handle(IPC.scanStart, (_event, volume) => host.startAnalyze(typeof volume === 'string' ? volume : ''));
@@ -176,6 +180,20 @@ export function registerIpcHandlers(
   registrar.handle(IPC.updatesInstall, () => {
     updates?.install();
   });
+  registrar.handle(IPC.holdingGet, () => holding?.state() ?? EMPTY_HOLDING);
+  registrar.handle(IPC.holdingUndo, (_event, sessionId) =>
+    typeof sessionId === 'string' && holding !== null
+      ? holding.undo(sessionId)
+      : { ok: false, restored: 0, conflicts: [], failed: 0 },
+  );
+  registrar.handle(IPC.holdingEmpty, (_event, sessionId) =>
+    holding !== null && (typeof sessionId === 'string' || sessionId === null)
+      ? holding.empty(sessionId)
+      : { ok: false, freedBytes: 0, failed: 0 },
+  );
+  registrar.handle(IPC.holdingRetentionSet, (_event, days) =>
+    holding !== null && typeof days === 'number' ? holding.setRetention(days) : (holding?.state() ?? EMPTY_HOLDING),
+  );
   const offScan = host.onEvent((event: ScanEvent) => {
     instrument('ipc.send', () => sender.send(IPC.scanEvent, event));
   });

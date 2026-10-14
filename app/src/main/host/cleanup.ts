@@ -191,6 +191,7 @@ export function toCleanItemResult(plan: CleanupPlan, result: ItemResult): CleanI
     skippedLocked: result.skippedLocked,
     errorCount: result.errors.length,
     restoreCommand: source?.recovery.kind === 'regenerate' ? source.recovery.command : null,
+    heldBytes: result.heldBytes ?? 0,
   };
 }
 
@@ -213,6 +214,8 @@ export function toCleanReport(
     itemErrors: report.itemErrors,
     remainingReclaimableBytes,
     cleanedAt: report.finishedAt,
+    heldBytes: report.heldBytes,
+    holdSessionId: report.holdSessionId,
   };
 }
 
@@ -220,7 +223,8 @@ export function subtractCategories(categories: SnapshotCategory[], report: Clean
   const bytesByRule = new Map<string, number>();
   const itemsByRule = new Map<string, number>();
   for (const item of report.items) {
-    const freedBytes = item.status === 'already-gone' ? item.plannedBytes : item.deletedBytes;
+    // Held items leave their category too; their space is freed later, from the holding area.
+    const freedBytes = item.status === 'already-gone' ? item.plannedBytes : item.deletedBytes + item.heldBytes;
     bytesByRule.set(item.ruleId, (bytesByRule.get(item.ruleId) ?? 0) + freedBytes);
     if (item.status === 'done' || item.status === 'already-gone') {
       itemsByRule.set(item.ruleId, (itemsByRule.get(item.ruleId) ?? 0) + 1);

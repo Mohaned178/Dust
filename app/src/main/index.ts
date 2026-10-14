@@ -1,4 +1,6 @@
 import {
+  HOLDING_DIR_NAME,
+  HoldingStore,
   backupDirFor,
   defaultRuleEnv,
   createWindowsStartupStore,
@@ -26,6 +28,7 @@ import { registerIpcHandlers, setTimingLogPath } from './ipc';
 import { readAppIconDataUrl } from './app-icon';
 import type { EngineHost } from './host/engine-host';
 import { createEngineHost } from './host/engine-host';
+import { createHoldingService } from './host/holding-host';
 import { reportSamples } from './host/instrument';
 import { createFilePublisherLoader, createStartupService } from './host/startup';
 import { resolveWorkerPath } from './paths';
@@ -345,6 +348,17 @@ void app
     const store = new VolumeSnapshotStore(userDataDir, systemDriveRoot(defaultRuleEnv()) ?? 'C:\\');
     const backupDir = backupDirFor(userDataDir);
     pruneRegistryBackups(backupDir);
+    const holdingStore = new HoldingStore({
+      manifestDir: join(userDataDir, 'holding'),
+      systemHoldingRoot: process.env.LOCALAPPDATA
+        ? join(process.env.LOCALAPPDATA, 'Dust', HOLDING_DIR_NAME)
+        : join(userDataDir, HOLDING_DIR_NAME),
+    });
+    const holding = createHoldingService({
+      store: holdingStore,
+      preferences: store,
+      onError: (scope, error) => logMainError(userDataDir, scope, error),
+    });
     if (process.env.DUST_TIMING === '1') {
       setTimingLogPath(join(userDataDir, 'perf.log'));
     }
@@ -393,6 +407,7 @@ void app
       installedAppsCacheFile: join(userDataDir, 'installed-apps-cache.json'),
       systemHardwareCacheFile: join(userDataDir, 'system-hardware-cache.json'),
       prewarmAfterFirstDashboard: benchRoot === undefined,
+      holding: holdingStore,
       startup,
       dustInstallPath,
       uninstallDeps: {
@@ -486,7 +501,11 @@ void app
       () => startupLaunchHint,
       () => uninstallLaunchHint,
       updates,
+      holding,
     );
+    // Settle a move interrupted by a crash and free expired holding sessions, after the window is up so a large
+    // purge never delays the first paint.
+    if (benchRoot === undefined) setTimeout(() => holding.maintain(), 5_000);
 
     app.on('second-instance', () => {
       if (window.isDestroyed()) return;

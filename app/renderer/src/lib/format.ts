@@ -39,6 +39,11 @@ function plural(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? '' : 's'} ago`;
 }
 
+/** A calendar day such as "17 Oct", in the user's locale. */
+export function formatDay(ms: number): string {
+  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(new Date(ms));
+}
+
 /** "just now", "5 minutes ago", "2 days ago", or "never" for null. */
 export function formatRelativeTime(ms: number | null, now = Date.now()): string {
   if (ms === null) return 'never';

@@ -178,6 +178,8 @@ describe('applyCleanupReport', () => {
         deletedBytes: 109,
         skippedLocked: 0,
         itemErrors: 0,
+        heldBytes: 0,
+        holdSessionId: null,
       };
       const updated = applyCleanupReport(base, report, { 'system-temp': 'temp', 'npm-cache': 'npm-cache' }, 7777);
       expect(updated.cleanedAt).toBe(7777);

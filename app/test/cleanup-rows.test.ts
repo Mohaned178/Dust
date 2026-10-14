@@ -37,6 +37,8 @@ function report(items: CleanReport['items']): CleanReport {
     itemErrors: 0,
     remainingReclaimableBytes: 0,
     cleanedAt: 2,
+    heldBytes: 0,
+    holdSessionId: null,
   };
 }
 
@@ -63,6 +65,7 @@ describe('applyCleanReport', () => {
           skippedLocked: 0,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
       ]),
     );
@@ -86,6 +89,7 @@ describe('applyCleanReport', () => {
           skippedLocked: 1,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
       ]),
     );
@@ -112,6 +116,7 @@ describe('applyCleanReport', () => {
           skippedLocked: 0,
           errorCount: 0,
           restoreCommand: null,
+          heldBytes: 0,
         },
         {
           ruleId: 'system-temp',
@@ -124,6 +129,7 @@ describe('applyCleanReport', () => {
           skippedLocked: 0,
           errorCount: 1,
           restoreCommand: null,
+          heldBytes: 0,
         },
       ]),
     );

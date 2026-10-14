@@ -191,3 +191,34 @@ describe('Update-ready notice', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Restart to update' })).toBeInTheDocument());
   });
 });
+
+describe('Settings: undo after cleaning', () => {
+  it('changes how long cleans stay undoable and empties what is kept', async () => {
+    const user = userEvent.setup();
+    const setHoldingRetention = vi.fn<DustApi['setHoldingRetention']>(async (days) => ({
+      sessions: [{ id: 'p1', createdAt: 1, expiresAt: 2, bytes: 5 * 1024 ** 2, items: 1 }],
+      totalBytes: 5 * 1024 ** 2,
+      retentionDays: days,
+      retentionChoices: [1, 3, 7, 30],
+    }));
+    const emptyHolding = vi.fn<DustApi['emptyHolding']>(async () => ({ ok: true, freedBytes: 5, failed: 0 }));
+    await openSettings({
+      getHolding: async () => ({
+        sessions: [{ id: 'p1', createdAt: 1, expiresAt: 2, bytes: 5 * 1024 ** 2, items: 1 }],
+        totalBytes: 5 * 1024 ** 2,
+        retentionDays: 3,
+        retentionChoices: [1, 3, 7, 30],
+      }),
+      setHoldingRetention,
+      emptyHolding,
+    });
+    const card = screen.getByRole('region', { name: 'Undo after cleaning' });
+    expect(within(card).getByRole('radio', { name: '3 days' })).toHaveAttribute('aria-checked', 'true');
+    expect(await within(card).findByText(/5(\.0)? MB is kept right now/)).toBeInTheDocument();
+
+    await user.click(within(card).getByRole('radio', { name: '7 days' }));
+    expect(setHoldingRetention).toHaveBeenCalledWith(7);
+    await user.click(within(card).getByRole('button', { name: 'Empty now' }));
+    expect(emptyHolding).toHaveBeenCalledWith(null);
+  });
+});

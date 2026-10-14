@@ -11,6 +11,8 @@ const DEFAULT_EXCLUDED_NAMES = [
   'swapfile.sys',
   'system volume information',
   '$recycle.bin',
+  // Dust's own holding area (src/cleaner/holding.ts): never scanned, never offered.
+  '.dust-holding',
 ];
 
 function normalizeConfiguredPath(path: string): string {

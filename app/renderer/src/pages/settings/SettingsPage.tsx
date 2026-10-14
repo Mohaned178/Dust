@@ -10,6 +10,7 @@ import { CopyLine } from '../../ui/CopyLine';
 import { Notice } from '../../ui/Notice';
 import { PageHeader } from '../../ui/PageHeader';
 import { ProgressBar } from '../../ui/ProgressBar';
+import { HoldingCard } from './HoldingCard';
 
 /** Where Dust's source code and releases are, as built into the app's updater. */
 export const SOURCE_URL = 'https://github.com/Mohaned178/Dust';
@@ -81,7 +82,7 @@ export function SettingsPage() {
 
   return (
     <>
-      <PageHeader title="Settings" subtitle="About Dust, permissions and updates." />
+      <PageHeader title="Settings" subtitle="About Dust, undo, permissions and updates." />
       <div className="flex max-w-3xl flex-col gap-4">
         <Card role="region" aria-labelledby="settings-about">
           <CardHeader title={<span id="settings-about">About</span>} />
@@ -107,6 +108,8 @@ export function SettingsPage() {
             <CopyLine text={SOURCE_URL} label="Copy the link to Dust's source code" />
           </div>
         </Card>
+
+        <HoldingCard />
 
         <Card role="region" aria-labelledby="settings-permissions">
           <CardHeader title={<span id="settings-permissions">Administrator access</span>} />

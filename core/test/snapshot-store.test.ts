@@ -100,6 +100,16 @@ describe('SnapshotStore', () => {
     expect(store.getPins()).toEqual(['C:\\dev\\old']);
   });
 
+  it('keeps the holding retention to the offered choices, next to the pins', () => {
+    expect(store.getHoldRetentionDays()).toBe(3);
+    expect(store.setPins(['C:\\dev\\old'])).toEqual({ ok: true });
+    expect(store.setHoldRetentionDays(7)).toEqual({ ok: true });
+    expect(store.getHoldRetentionDays()).toBe(7);
+    expect(store.getPins()).toEqual(['C:\\dev\\old']);
+    expect(store.setHoldRetentionDays(5).ok).toBe(false);
+    expect(store.getHoldRetentionDays()).toBe(7);
+  });
+
   it('returns empty pins for missing or corrupt preference files', () => {
     expect(store.getPins()).toEqual([]);
     writeFileSync(join(dir, 'user.json'), '{oops');
