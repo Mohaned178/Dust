@@ -1,27 +1,27 @@
-# Plan: better cleanup, then the Microsoft Store
+# Plan: better cleanup, the Microsoft Store, then more tools
 
-Handoff file for the next two releases. Read this first, then `git log -5` and `git status`.
-Written 2026-10-14 on branch `feat/ui-overhaul`, from an interview with the owner. It **supersedes workstreams 3 and
-3b** of `docs/ENHANCEMENT-PLAN.md` (developer logic and new developer caches); the rest of that plan still stands.
+Handoff file for releases 2.1 to 2.5. Read this first, then `git log -5` and `git status`.
+Written 2026-10-14 on branch `feat/ui-overhaul`, from an interview with the owner. It **supersedes workstreams 3, 3b, 5 and
+6** of `docs/ENHANCEMENT-PLAN.md` (developer, startup and PC health work); the rest of that plan still stands.
 
 **Status (2026-10-14):** workstream 0 done except the MFT baseline (needs an administrator shell). Next: workstream 1.
 Owner action: apply to SignPath (workstream 10a) now, because approval takes weeks and nothing else blocks on it.
 
 ## Decisions (from the interview)
 
-| Topic         | Decision                                                                                                                                                                              |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Price         | Free forever, no ads, no paid tier, no donations prompt inside the app.                                                                                                               |
-| Store route   | List the existing NSIS installer as a Store **EXE app**. No MSIX (its file/registry virtualisation breaks Startup, uninstall leftovers and the backups).                              |
-| Signing       | SignPath Foundation (free for open source), wired into `release.yml`.                                                                                                                 |
-| Updates       | Keep the GitHub updater (`electron-updater`) in every build. One build for GitHub, Store and winget.                                                                                  |
-| Scan speed    | **One pass, no slowdown.** New rules read sizes from the existing scan tree. Scan + rule evaluation may grow by at most 5 % over the baseline in workstream 0, measured, not guessed. |
-| Admin cleanup | Included, in a "Needs administrator" group that uses the existing Relaunch as administrator flow.                                                                                     |
-| Undo          | A holding area with Undo ships **before** the new categories.                                                                                                                         |
-| Duplicates    | On demand (a button), never during the scan.                                                                                                                                          |
-| Languages     | English and Arabic at Store launch, with right-to-left layout.                                                                                                                        |
-| Extras        | Scan history ("what grew"), a low-disk reminder, a winget listing.                                                                                                                    |
-| Releases      | **2.1** = better cleanup (workstreams 0–7). **2.2** = Arabic + Store (8–11).                                                                                                          |
+| Topic         | Decision                                                                                                                                                                                                             |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Price         | Free forever, no ads, no paid tier, no donations prompt inside the app.                                                                                                                                              |
+| Store route   | List the existing NSIS installer as a Store **EXE app**. No MSIX (its file/registry virtualisation breaks Startup, uninstall leftovers and the backups).                                                             |
+| Signing       | SignPath Foundation (free for open source), wired into `release.yml`.                                                                                                                                                |
+| Updates       | Keep the GitHub updater (`electron-updater`) in every build. One build for GitHub, Store and winget.                                                                                                                 |
+| Scan speed    | **One pass, no slowdown.** New rules read sizes from the existing scan tree. Scan + rule evaluation may grow by at most 5 % over the baseline in workstream 0, measured, not guessed.                                |
+| Admin cleanup | Included, in a "Needs administrator" group that uses the existing Relaunch as administrator flow.                                                                                                                    |
+| Undo          | A holding area with Undo ships **before** the new categories.                                                                                                                                                        |
+| Duplicates    | On demand (a button), never during the scan.                                                                                                                                                                         |
+| Languages     | English and Arabic at Store launch, with right-to-left layout.                                                                                                                                                       |
+| Extras        | Scan history ("what grew"), a low-disk reminder, a winget listing.                                                                                                                                                   |
+| Releases      | **2.1** = better cleanup (0–7). **2.2** = Arabic + Store (8–11). **2.3** = right-click scan, file types, Ctrl+K (12–14). **2.4** = apps, winget updates, startup, health (15–18). **2.5** = developer tools (19–23). |
 
 ## How to work through it
 
@@ -269,11 +269,146 @@ and winget badges.
 
 ---
 
+# Release 2.3: find and explore faster
+
+Added 2026-10-14 from the second interview.
+
+## 12. Right-click "Scan with Dust"
+
+- [ ] Per-user registry verbs (no admin): `HKCU\Software\Classes\Directory\shell\Dust`, `...\Drive\shell\Dust` and
+      `...\Directory\Background\shell\Dust`, command `"<Dust.exe>" --dust-scan-path "%1"` (`%V` for the background).
+- [ ] Settings toggle (on by default after install); the NSIS installer and uninstaller add and remove the keys.
+- [ ] Validate the argument like `--dust-startup-toggle`: an existing local folder or drive, not a UNC path.
+- [ ] **Running instance:** `app.on('second-instance')` (`app/src/main/index.ts:491`) currently ignores the argv. Read it
+      there and forward the path to the open window.
+- [ ] Behaviour: a folder inside the last scan opens Explore disk at that folder; anything else starts a scan scoped
+      to that folder (the engine already takes a `root`).
+- [ ] Windows 11 shows these under "Show more options". Putting them in the new top-level menu needs an
+      `IExplorerCommand` with a sparse package. **Not now**; note it in the roadmap.
+
+## 13. File types breakdown (Explore disk)
+
+The scan keeps only folder totals, so per-folder type sizes are not free.
+
+- [ ] **Drive total (free):** the scanners add bytes to 8 type buckets (Videos, Photos, Music, Documents, Archives,
+      Disk images, Apps and code, Other) by file extension while scanning; a `Map` lookup per file. Save in the
+      snapshot. Covered by `bench:check`.
+- [ ] **Any folder (on demand):** a "What's in here" panel walks just the selected folder in a worker, cancellable,
+      and shows the buckets plus the largest files of each type. Warm folders take well under a second.
+- [ ] Each bucket is clickable and lists its files (with Show in Explorer); deleting goes through the holding area.
+
+## 14. Search everything (Ctrl+K)
+
+- [ ] A command bar (Radix dialog, already a dependency) that searches pages and actions ("Clean up", "Scan again"),
+      folders from the snapshot, installed apps and startup entries, all held in memory, with no new scan.
+- [ ] Keyboard shortcuts: Ctrl+K, Ctrl+1…7 for pages, F5 scan again, Esc closes dialogs, and a "Keyboard shortcuts"
+      list in Settings.
+- [ ] Fully usable with the keyboard alone, and with a screen reader (proper roles and focus order).
+
+# Release 2.4: apps, startup and PC health
+
+Supersedes workstreams 5 (startup verdicts and boot time) and 6 (disk, battery, memory) of
+`docs/ENHANCEMENT-PLAN.md`.
+
+## 15. Apps: size, last used, batch uninstall
+
+- [ ] **Size:** use the install folder's size from the scan tree (free) when available, otherwise the registry's
+      `EstimatedSize`. Label which one it is.
+- [ ] **Last used:** read the per-user `UserAssist` registry keys (ROT13-encoded program paths with run counts and
+      last run time; no admin needed). Show "Not opened in 8 months" when known, and nothing when unknown, never a guess.
+- [ ] Sort by name, size and last used; a "Not used for 6+ months" filter.
+- [ ] **Batch:** pick several apps → one plan that runs the uninstallers one after another, then one leftovers step.
+      If any app needs admin, the whole batch relaunches elevated once.
+
+## 16. App updates (winget)
+
+- [ ] Detect winget (`App Installer`); if missing, hide the feature and show a link to get it.
+- [ ] Read updates with the `Microsoft.WinGet.Client` PowerShell module (`Get-WinGetPackage`, structured output)
+      instead of parsing `winget upgrade` text; fall back to parsing only if the module is missing.
+- [ ] Apps list shows an "Update available: 1.2 → 1.4" tag; **Update** per app, and **Update all** with a list to
+      untick. Runs `winget upgrade --id <id> --silent --accept-package-agreements`, one at a time, with progress.
+- [ ] Never update automatically. Some installers need admin and will show their own UAC prompt; say so beforehand.
+
+## 17. Startup: verdicts and boot time
+
+- [ ] A rules table (like the cleanup rules) by publisher and executable: "Safe to turn off" (updaters, launchers,
+      tray helpers), "Keep" (security, drivers, input), and "Unknown" for everything else. Each with one plain line.
+- [ ] Boot time from the `Microsoft-Windows-Diagnostics-Performance/Operational` log (event 100, boot duration).
+      Reading it may need admin; if it can't be read, say "Boot time needs administrator" instead of hiding it.
+- [ ] Add scheduled tasks with a logon or boot trigger (non-Microsoft) and packaged-app startup tasks, with the same
+      On/Off and backup model.
+- [ ] Summary line: "9 apps start with Windows · 4 can probably be turned off".
+
+## 18. PC Health: disk and battery
+
+- [ ] **Disk health** per physical disk: `Get-PhysicalDisk` health status plus `Get-StorageReliabilityCounter` (wear,
+      temperature, read/write errors, power-on hours). Reliability counters may need admin; show what is readable.
+- [ ] Plain wording: "Healthy", "Worn 40 %: fine for now", "Errors found: back up your files". An early warning on
+      Home only when Windows itself reports a problem; no invented scores.
+- [ ] **Battery** on laptops: design vs. full-charge capacity (`root\wmi` battery classes), as "Holds 82 % of its
+      original charge", plus cycle count when available.
+- [ ] **Memory:** sticks, speed, used and free slots (`Win32_PhysicalMemory`, `Win32_PhysicalMemoryArray`).
+- [ ] Cache the hardware part on disk; refresh in the background, so the page still opens instantly.
+
+# Release 2.5: developer tools
+
+## 19. Command actions (shared base)
+
+Docker, WSL, git, pnpm and conda clean by running a tool, not by deleting paths.
+
+- [ ] Add `Action = { kind: 'run-command'; tool; args; estimate }` next to `delete-path` (`core/src/rules/types.ts:13`).
+      Only whitelisted tools and argument lists defined in rules; never a string from the UI.
+- [ ] The plan shows the exact command, the estimated space (labelled "estimated"), and whether it can be undone.
+- [ ] The executor runs it with a timeout, captures output to the log, measures free space before and after, and
+      reports the real amount freed.
+
+## 20. Docker cleanup
+
+- [ ] Only when the Docker CLI exists and the engine answers; otherwise say "Start Docker Desktop to see its usage".
+- [ ] Read `docker system df -v`. Offer: build cache (safe, `docker builder prune -f`), dangling images (safe),
+      stopped containers (review), unused images (review, "downloaded again on next use"), unused volumes (review,
+      unticked, "may hold databases or other data").
+- [ ] Never touch volumes used by any container, running or stopped.
+
+## 21. WSL and VM disk compaction
+
+- [ ] Find WSL distro disks (`HKCU\Software\Microsoft\Windows\CurrentVersion\Lxss\*\BasePath` → `ext4.vhdx`) and the
+      Docker Desktop disk; check exact paths on a real machine during the spike.
+- [ ] Show file size vs. space used inside (`wsl -d <distro> df`), so the gain estimate is honest.
+- [ ] Action: `wsl --shutdown`, then compact (`Optimize-VHD` where Hyper-V is available, otherwise `diskpart compact
+    vdisk`), which needs admin. Warn that running WSL and Docker sessions will be closed.
+- [ ] Where the installed WSL supports it, also offer `wsl --manage <distro> --set-sparse true`, so the disk gives back
+      space automatically from then on.
+
+## 22. Large .git folders
+
+- [ ] The scan already marks `.git` folders (`git-dir` markers), so sizes are free. List repos whose `.git` is large
+      (≥ 500 MB, or ≥ 2× the working tree).
+- [ ] Action: `git -C <repo> gc` (default prune window, so recent work is safe). Nothing is deleted by Dust itself.
+      Only when `git` is on PATH.
+
+## 23. pnpm, bun and Yarn Berry
+
+- [ ] **pnpm:** project `node_modules` are mostly hard links into the global store, so deleting one frees little.
+      Spike: measure real freed bytes with hard-link counts, on demand for pnpm projects only (no extra scan cost).
+      Offer `pnpm store prune` for the store (`pnpm store path`) and correct the project estimate.
+- [ ] **bun:** cache at `%USERPROFILE%\.bun\install\cache` (safe, rebuilt on install); `bun.lock`/`bun.lockb` projects
+      get `bun install` as the restore command.
+- [ ] **Yarn Berry:** global cache (`%LOCALAPPDATA%\Yarn\Berry\cache`) safe. A project's `.yarn/cache` is **never**
+      offered when it is tracked by git (zero-install repos commit it).
+
+---
+
 ## Order
 
 1. Today, in parallel with everything: **10a** (SignPath application).
 2. 2.1: **0 → 1 → 2 → 3 → 4 → 5 → 6 → 7**. Undo (1) must land before any category that uses the holding area.
 3. 2.2: **8 → 9 → 10b/10c → 11**.
+4. 2.3: **12 → 13 → 14**.
+5. 2.4: **15 → 16 → 17 → 18**.
+6. 2.5: **19** first (the others need it), then **20 → 21 → 22 → 23**.
+
+New user-facing text from 2.3 onwards ships in English and Arabic together.
 
 ## Open questions for the owner
 
