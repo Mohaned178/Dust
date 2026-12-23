@@ -35,6 +35,7 @@ export class Fixture {
   }
 
   cleanup(): void {
-    rmSync(this.root, { recursive: true, force: true });
+    // Windows can hold the file of a program for a moment after that program ended.
+    rmSync(this.root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
