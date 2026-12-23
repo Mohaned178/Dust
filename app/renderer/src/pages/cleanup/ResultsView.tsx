@@ -43,7 +43,7 @@ import { UsageBar } from '../../ui/UsageBar';
 import { ItemDetails } from './ItemDetails';
 import { ItemList } from './ItemList';
 import type { ItemListHandlers } from './ItemList';
-import { openCleanDialog } from './openClean';
+import { openCleanDialog, openShrinkDialog } from './openClean';
 
 /** The same wrapper in every state. Another one would recreate the page heading, and it would lose the focus. */
 const PAGE = 'flex h-full flex-col';
@@ -93,10 +93,43 @@ function FilterChip({
 
 const NOTE_TEXT: Record<SpaceNote['kind'], string> = {
   'virtual-disk':
-    'Virtual disks. Each holds a whole system, such as Linux or a virtual machine. They grow, but do not shrink when files in them are deleted.',
+    'Virtual disks. Each holds a whole system, such as Linux or a virtual machine. They grow, but do not shrink by themselves when files in them are deleted.',
   'old-windows':
     'Left by a Windows upgrade. Remove them in Settings, System, Storage, Temporary files. You cannot go back after that.',
 };
+
+/** A large thing Dust does not offer. A disk says how much of it is empty, read from the disk itself. */
+function NoteRow({ root, note, onOpen }: { root: string; note: SpaceNote; onOpen: () => void }) {
+  const api = useApi();
+  const [empty, setEmpty] = useState(0);
+  const { path, bytes, kind } = note;
+  useEffect(() => {
+    if (kind !== 'virtual-disk') return;
+    let current = true;
+    api.checkDisk(root, path).then(
+      (check) => current && setEmpty(check.ok ? check.freeBytes : 0),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, root, path, kind, bytes]);
+  return (
+    <button
+      type="button"
+      title={path}
+      onClick={onOpen}
+      className="dur-faster flex w-full items-center gap-3 px-4 py-1.5 text-left text-body -outline-offset-2 transition-colors hover:bg-surface-hover"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate">{leafOf(path)}</span>
+        {empty > 0 ? <span className="block text-caption text-ink-2">{formatBytes(empty)} of it is empty</span> : null}
+      </span>
+      <span className="shrink-0 tabular-nums">{formatBytes(bytes)}</span>
+      <ChevronRightIcon className="size-4 shrink-0 text-ink-2" aria-hidden="true" />
+    </button>
+  );
+}
 
 /** The details pane while no item is open: what the selection does to the drive, and where the space is. */
 function Overview({
@@ -109,6 +142,7 @@ function Overview({
   onOpen,
   notes,
   onReveal,
+  onShrink,
 }: {
   root: string;
   total: number | null;
@@ -119,6 +153,7 @@ function Overview({
   onOpen: (path: string) => void;
   notes: ReadonlyArray<SpaceNote>;
   onReveal: (path: string) => void;
+  onShrink: (path: string) => void;
 }) {
   return (
     <div className="flex flex-col">
@@ -195,22 +230,17 @@ function Overview({
                 <ul>
                   {same.map((note) => (
                     <li key={note.path}>
-                      <button
-                        type="button"
-                        title={note.path}
-                        onClick={() => onReveal(note.path)}
-                        className="dur-faster flex w-full items-center gap-3 px-4 py-1.5 text-left text-body -outline-offset-2 transition-colors hover:bg-surface-hover"
-                      >
-                        <span className="min-w-0 flex-1 truncate">{leafOf(note.path)}</span>
-                        <span className="shrink-0 tabular-nums">{formatBytes(note.bytes)}</span>
-                      </button>
+                      <NoteRow
+                        root={root}
+                        note={note}
+                        onOpen={() => (kind === 'virtual-disk' ? onShrink(note.path) : onReveal(note.path))}
+                      />
                     </li>
                   ))}
                 </ul>
               </div>
             );
           })}
-          <p className="px-4 pt-1 text-caption text-ink-2">Select one to show it in Explorer.</p>
         </section>
       )}
     </div>
@@ -483,6 +513,7 @@ export function ResultsView({ root, category }: ResultsViewProps) {
                     ownerOf={ownerOf}
                     onOpen={(path) => useCleanupStore.getState().setActive(path)}
                     notes={data.notes}
+                    onShrink={(path) => openShrinkDialog(dialogs, { root, path })}
                     onReveal={(path) => void api.revealPath(path).catch(() => {})}
                   />
                 ) : (

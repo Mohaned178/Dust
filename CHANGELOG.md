@@ -16,7 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stop while cleaning** — a clean can be stopped before the next file. The summary says what was done, what was not started, and which files were in use.
 - **Windows leftovers** — error reports, crash dumps, thumbnail and icon caches, and Windows setup and update logs older than 7 days.
 - **Large files** — your own files of 100 MB or more, in a list of their own. They are never selected for you and never counted as space that can be cleaned. Files that belong to programs, projects or synced folders are left out.
-- **Virtual disks and earlier Windows folders** are shown with their size, but never offered: deleting them could cost you a whole system.
+- **Shrink virtual disks** — the disks of WSL and Docker grow but never shrink by themselves. Dust reads how much of each is marked as empty and lets Windows give that back, without administrator rights and without touching the files inside. The program that uses the disk must be closed; Dust does not close it for you.
+- **Virtual disks and earlier Windows folders** are shown with their size, but never offered for deletion: that could cost you a whole system.
 - **"Needs administrator" items in the Clean dialog** — shared items such as Windows Temp start unticked, and ticking them leads to one Windows prompt.
 
 ### Changed

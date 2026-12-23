@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC } from '../shared/ipc';
 import type {
+  DiskCheckResult,
+  DiskShrinkProgress,
+  DiskShrinkResult,
   CleanExecuteRequest,
   CleanExecuteResult,
   CleanPreviewRequest,
@@ -52,6 +55,11 @@ const api: DustApi = {
   searchResults: (root: string, query: string, options?: ResultsSearchOptions) =>
     ipcRenderer.invoke(IPC.resultsSearch, root, query, options ?? {}) as Promise<ResultsSearchResult>,
   getItemOwners: (paths: string[]) => ipcRenderer.invoke(IPC.itemOwners, paths) as Promise<ItemOwner[]>,
+  checkDisk: (root: string, path: string) => ipcRenderer.invoke(IPC.diskCheck, root, path) as Promise<DiskCheckResult>,
+  shrinkDisk: (root: string, path: string) =>
+    ipcRenderer.invoke(IPC.diskShrink, root, path) as Promise<DiskShrinkResult>,
+  getDiskShrink: () => ipcRenderer.invoke(IPC.diskShrinkGet) as Promise<DiskShrinkProgress | null>,
+  stopDiskShrink: () => ipcRenderer.invoke(IPC.diskShrinkStop) as Promise<void>,
   inspectItem: (root: string, path: string) =>
     ipcRenderer.invoke(IPC.itemInspect, root, path) as Promise<InspectItemResult>,
   getAppIcons: (appIds: string[]) => ipcRenderer.invoke(IPC.appIconsGet, appIds) as Promise<Record<string, string>>,

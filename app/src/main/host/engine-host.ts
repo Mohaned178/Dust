@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import {
   AggregateTree,
@@ -141,6 +142,8 @@ import type { CleanupEnv } from './cleanup';
 import { adminItemResults, withAdminResults } from './admin-clean';
 import type { ElevatedTasks, MachineCleanOutcome } from '../elevated/tasks';
 import { groupDevProjects, projectNameOf, toDevProjects } from './dev-cleanup';
+import { createDiskShrinker } from './disk-shrink';
+import type { DiskShrinker, DiskTools } from './disk-shrink';
 import { measureDirectories } from './targeted';
 
 const PREWARM_DELAY_MS = 300;
@@ -152,6 +155,7 @@ export interface ScanSessionLike {
 
 export interface EngineHostDeps {
   store: SnapshotStoreLike;
+  diskTools?: DiskTools;
   workerPath?: string;
   /** Where dust-scan.exe is. Without it, or when it fails, the TypeScript scanner runs. */
   nativeScannerPath?: string;
@@ -204,6 +208,8 @@ export interface EngineHost {
   searchResults(root: string, query: string, options?: ResultsSearchOptions): ResultsSearchResult;
   getItemOwners(paths: readonly string[]): Promise<ItemOwner[]>;
   inspectItem(root: string, path: string): Promise<InspectItemResult>;
+  /** Shrinks virtual disks that the scan listed. */
+  disks: DiskShrinker;
   getAppIcons(appIds: readonly string[]): Promise<Record<string, string>>;
   previewClean(request: CleanPreviewRequest): Promise<CleanPreviewResult>;
   executeClean(request: CleanExecuteRequest): Promise<CleanExecuteResult>;
@@ -1474,10 +1480,22 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         : loaded?.kind === 'ok'
           ? (loaded.snapshot.findings ?? [])
           : [];
-    return findings.flatMap(({ path, bytes, kind }) =>
-      kind === 'virtual-disk' || kind === 'old-windows' ? [{ path, bytes, kind }] : [],
-    );
+    return findings.flatMap(({ path, bytes, kind }): SpaceNote[] => {
+      if (kind === 'old-windows') return [{ path, bytes, kind }];
+      if (kind !== 'virtual-disk') return [];
+      // A disk may have been shrunk, or have grown, since the scan.
+      const now = lstatSync(path, { throwIfNoEntry: false });
+      return now === undefined ? [] : [{ path, bytes: now.blocks * 512, kind }];
+    });
   }
+
+  const disks = createDiskShrinker(
+    (root) =>
+      volumeRootOf(root) === null
+        ? []
+        : spaceNotes(getResults(root), root).flatMap(({ kind, path }) => (kind === 'virtual-disk' ? [path] : [])),
+    deps.diskTools,
+  );
 
   function getResultsSummary(requestedRoot: string): ResultsSummaryState {
     const state = getResults(requestedRoot);
@@ -1514,6 +1532,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     if (prewarmTimer !== null) clearTimeout(prewarmTimer);
     prewarmTimer = null;
     active?.session.cancel();
+    disks.stop();
     listeners.clear();
   }
 
@@ -1528,6 +1547,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     searchResults,
     getItemOwners,
     inspectItem,
+    disks,
     getAppIcons,
     previewClean,
     executeClean,

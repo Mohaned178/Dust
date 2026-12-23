@@ -45,7 +45,7 @@ Branch `feat/ui-overhaul`. Updated 2026-12-22.
 | T24 | Startup: verdicts and boot time                           | 2.4     | todo   |
 | T25 | PC Health: disk, battery, memory                          | 2.4     | todo   |
 | T26 | Docker cleanup                                            | 2.5     | todo   |
-| T27 | WSL and VM disk compaction                                | 2.5     | todo   |
+| T27 | WSL and VM disk compaction                                | 2.5     | done   |
 | T28 | Large `.git` folders                                      | 2.5     | todo   |
 | T29 | pnpm, bun and Yarn Berry                                  | 2.5     | todo   |
 
@@ -737,7 +737,16 @@ All four tasks use the command actions from T13.
    Docker sessions close.
 4. Where WSL supports it, also offer `wsl --manage <distro> --set-sparse true`, so the disk returns space by itself.
 
-**Result:**
+**Result:** built on 2026-12-23 in another way than the steps above (`core/src/vdisk/`, `app/src/main/host/disk-shrink.ts`,
+`ShrinkDialog.tsx`):
+
+- `CompactVirtualDisk` in `virtdisk.dll` works without administrator rights, so neither `diskpart` nor Hyper-V is needed.
+- The estimate comes from the block map of the VHDX file itself: blocks marked as free that still take space. WSL does
+  not have to run, and no command is run inside it.
+- Dust does not run `wsl --shutdown`. A disk in use is refused, and the dialog says how to close it.
+- `--set-sparse` is not offered: there are open reports of damaged files with it.
+- Only dynamic disks without a parent, with a Linux file system directly on them. Tested on disks made by Windows: every
+  data block is the same afterwards, also when Dust is ended in the middle.
 
 ### T28. Large `.git` folders [22]
 

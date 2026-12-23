@@ -28,6 +28,10 @@ export const IPC = {
   resultsSearch: 'dust:results:search',
   itemOwners: 'dust:items:owners',
   itemInspect: 'dust:items:inspect',
+  diskCheck: 'dust:disks:check',
+  diskShrink: 'dust:disks:shrink',
+  diskShrinkGet: 'dust:disks:progress',
+  diskShrinkStop: 'dust:disks:stop',
   appIconsGet: 'dust:apps:icons',
   revealPath: 'dust:shell:reveal',
   cleanPreview: 'dust:clean:preview',
@@ -197,6 +201,20 @@ export interface SpaceNote {
   path: string;
   bytes: number;
   kind: 'virtual-disk' | 'old-windows';
+}
+
+type DiskProblem = 'in-use' | 'no-access' | 'unsupported' | 'gone' | 'not-listed';
+
+export type DiskCheckResult = { ok: true; bytes: number; freeBytes: number } | { ok: false; reason: DiskProblem };
+
+export type DiskShrinkResult =
+  | { ok: true; stopped: boolean; bytesBefore: number; bytesAfter: number }
+  | { ok: false; reason: DiskProblem | 'busy' | 'failed' };
+
+export interface DiskShrinkProgress {
+  path: string;
+  /** 0 to 1. */
+  fraction: number;
 }
 
 export interface FolderChildrenOptions {
@@ -692,6 +710,13 @@ export interface DustApi {
   getItemOwners(paths: string[]): Promise<ItemOwner[]>;
   /** Reads one offered item from the disk now. Changes nothing. */
   inspectItem(root: string, path: string): Promise<InspectItemResult>;
+  /** How much of a virtual disk from the last scan is marked as empty. Changes nothing. */
+  checkDisk(root: string, path: string): Promise<DiskCheckResult>;
+  /** Gives the empty part back to the drive. Resolves when it is done, stopped or refused. */
+  shrinkDisk(root: string, path: string): Promise<DiskShrinkResult>;
+  /** Null when no disk is being shrunk. */
+  getDiskShrink(): Promise<DiskShrinkProgress | null>;
+  stopDiskShrink(): Promise<void>;
   /** Icons of installed programs as data URLs. Programs without one are left out. */
   getAppIcons(appIds: string[]): Promise<Record<string, string>>;
   revealPath(path: string): Promise<void>;

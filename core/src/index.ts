@@ -369,3 +369,5 @@ export type {
   UninstallPlannedCommand,
   UninstallerReport,
 } from './uninstall/types';
+export { checkDisk, shrinkDisk } from './vdisk/shrink';
+export type { DiskCheck, DiskRefusal, ShrinkResult } from './vdisk/shrink';

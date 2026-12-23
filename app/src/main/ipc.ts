@@ -129,6 +129,14 @@ export function registerIpcHandlers(
   registrar.handle(IPC.itemInspect, (_event, root, path) =>
     host.inspectItem(typeof root === 'string' ? root : '', typeof path === 'string' ? path : ''),
   );
+  registrar.handle(IPC.diskCheck, (_event, root, path) =>
+    host.disks.check(typeof root === 'string' ? root : '', typeof path === 'string' ? path : ''),
+  );
+  registrar.handle(IPC.diskShrink, (_event, root, path) =>
+    host.disks.shrink(typeof root === 'string' ? root : '', typeof path === 'string' ? path : ''),
+  );
+  registrar.handle(IPC.diskShrinkGet, () => host.disks.progress());
+  registrar.handle(IPC.diskShrinkStop, () => host.disks.stop());
   registrar.handle(IPC.appIconsGet, (_event, appIds) => host.getAppIcons(parseStrings(appIds)));
   registrar.handle(IPC.revealPath, (_event, path) => shell.revealPath(typeof path === 'string' ? path : ''));
   registrar.handle(IPC.cleanPreview, (_event, request) => {

@@ -10,6 +10,7 @@ import type {
   CategorySummaryRow,
   CleanItemPreview,
   CleanPreview,
+  DiskShrinkResult,
   CleanReport,
   DustApi,
   ResultRow,
@@ -315,23 +316,50 @@ describe('Clean up results', () => {
   it('lists the user’s own large files apart: not in All, not selected, and not in the total to clean', async () => {
     const film = resultRow('C:\\Users\\x\\Videos\\film.mkv', 40 * GB, 'large-files', 'review');
     film.action!.about = { kind: 'large-file', files: 1 };
-    const revealPath = vi.fn(async () => {});
     const disk = { path: 'C:\\wsl\\ext4.vhdx', bytes: 33 * GB, kind: 'virtual-disk' as const };
     const user = userEvent.setup();
     await openResults({
-      revealPath,
       getResultsSummary: async () =>
         summary({ contributors: { ...summary().contributors, 'large-files': [film] }, notes: [disk] }),
     });
     expect(await screen.findByRole('button', { name: /^All\s?4\.\d GB$/, pressed: true })).toBeInTheDocument();
     expect(screen.queryByTitle(film.path)).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /ext4\.vhdx/ }));
-    expect(revealPath).toHaveBeenCalledWith(disk.path);
+    expect(screen.getByRole('button', { name: /ext4\.vhdx/ })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /^Large files\s?40 GB$/ }));
     expect(screen.getByRole('heading', { name: /^Your large files/ })).toBeInTheDocument();
     expect(screen.getByTitle(film.path)).toHaveTextContent('film.mkv');
     expect(screen.getByRole('checkbox', { name: /^Select film\.mkv/ })).not.toBeChecked();
+  });
+
+  it('shrinks a virtual disk only when asked, and reports the measured size', async () => {
+    const user = userEvent.setup();
+    const path = 'C:\\wsl\\ext4.vhdx';
+    let finish!: (result: DiskShrinkResult) => void;
+    const shrinkDisk = vi.fn(() => new Promise<DiskShrinkResult>((resolve) => (finish = resolve)));
+    const stopDiskShrink = vi.fn(async () => {});
+    const checkDisk = vi
+      .fn<DustApi['checkDisk']>()
+      .mockResolvedValueOnce({ ok: true, bytes: 33 * GB, freeBytes: 30 * GB })
+      .mockResolvedValueOnce({ ok: false, reason: 'in-use' })
+      .mockResolvedValue({ ok: true, bytes: 33 * GB, freeBytes: 30 * GB });
+    await openResults({
+      getResultsSummary: async () => summary({ notes: [{ path, bytes: 33 * GB, kind: 'virtual-disk' }] }),
+      checkDisk,
+      shrinkDisk,
+      stopDiskShrink,
+    });
+    await user.click(await screen.findByRole('button', { name: /ext4\.vhdx.*30 GB of it is empty/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Shrink virtual disk' });
+    expect(await within(dialog).findByText(/The disk is in use/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Check again' }));
+    await user.click(await within(dialog).findByRole('button', { name: 'Free up 30 GB' }));
+    expect(shrinkDisk).toHaveBeenCalledExactlyOnceWith('C:\\', path);
+    await user.click(within(dialog).getByRole('button', { name: 'Stop' }));
+    expect(stopDiskShrink).toHaveBeenCalledOnce();
+    act(() => finish({ ok: true, stopped: false, bytesBefore: 33 * GB, bytesAfter: 4 * GB }));
+    const done = await screen.findByRole('dialog', { name: 'Disk shrunk' });
+    expect(within(done).getByText('29 GB')).toBeInTheDocument();
   });
 
   it('says so when there is nothing to clean', async () => {
