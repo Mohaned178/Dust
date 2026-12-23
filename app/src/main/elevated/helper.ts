@@ -14,8 +14,8 @@ import { CLEAN_TIMEOUT_MS, STARTUP_TIMEOUT_MS, WINDOWS_TIMEOUT_MS } from './task
 import { cleanWithWindows, windowsCleanupTools } from './windows-cleanup';
 
 // The administrator helper: the same program, started by Dust through the Windows prompt to do one task without a
-// window. It answers over the pipe, takes no commands from it and ends when it is done. The only program it ever starts
-// is the Disk Cleanup of Windows, with fixed arguments.
+// window. It answers over the pipe, takes no commands from it and ends when it is done. The only programs it ever
+// starts are Disk Cleanup and DISM of Windows, with fixed arguments.
 
 export const EXIT_OK = 0;
 export const EXIT_BAD_REQUEST = 10;

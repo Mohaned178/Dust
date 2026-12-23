@@ -39,15 +39,15 @@ const PROBLEM: Record<Extract<WindowsCleanupResult, { ok: false }>['reason'], st
   declined: 'You answered No to the Windows prompt. Nothing was removed.',
   'no-rights': 'This account did not get administrator rights. Nothing was removed.',
   'restart-needed': 'Windows has an update to finish. Restart your PC, then try again.',
-  unavailable: 'Disk Cleanup is not available on this PC.',
-  stopped: 'Disk Cleanup ended before it was done. What it had removed by then stays removed.',
-  failed: 'Disk Cleanup could not be started. Nothing was removed.',
-  busy: 'Disk Cleanup is already running.',
+  unavailable: 'Windows’ own clean-up is not available on this PC.',
+  stopped: 'Windows ended the clean-up before it was done. What it had removed by then stays removed.',
+  failed: 'Windows could not start its clean-up.',
+  busy: 'Windows is already cleaning up.',
 };
 
 const POLL_MS = 2_000;
 
-/** Lets the Disk Cleanup of Windows remove what only Windows can judge. */
+/** Lets Windows' own tools remove what only Windows can judge. */
 export function WindowsDialog({ open, onClose, oldWindowsBytes }: WindowsDialogProps) {
   const api = useApi();
   const [state, setState] = useState<WindowsCleanupState | null>(null);
@@ -112,7 +112,7 @@ export function WindowsDialog({ open, onClose, oldWindowsBytes }: WindowsDialogP
       title={result?.ok === true ? 'Windows is done' : 'Windows files'}
       description={
         result === null && !running
-          ? 'Windows removes these itself, with its own Disk Cleanup. It decides what is no longer needed.'
+          ? 'Windows removes these itself, with its own tools. It decides what is no longer needed.'
           : undefined
       }
       initialFocus={closeRef}
@@ -123,7 +123,7 @@ export function WindowsDialog({ open, onClose, oldWindowsBytes }: WindowsDialogP
           </Button>
           {choosing ? (
             <Button variant="primary" disabled={picked.size === 0} onClick={() => void start()}>
-              Remove with Disk Cleanup
+              Let Windows remove these
             </Button>
           ) : null}
         </>
@@ -132,8 +132,8 @@ export function WindowsDialog({ open, onClose, oldWindowsBytes }: WindowsDialogP
       <div className="flex flex-col gap-4 text-body">
         {running ? (
           <div className="flex flex-col gap-2" aria-live="polite">
-            <p>Disk Cleanup is working. This can take from a few minutes to an hour.</p>
-            <ProgressBar label="Disk Cleanup is working" />
+            <p>Windows is cleaning up. This can take from a few minutes to an hour.</p>
+            <ProgressBar label="Windows is cleaning up" />
             <p className="text-ink-2">You can close this window and go on using your PC. Do not turn it off.</p>
           </div>
         ) : result !== null ? (

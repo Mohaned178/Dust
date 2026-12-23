@@ -507,6 +507,10 @@ conda and T26–T29 need it.
 - Dust deletes nothing here itself and does not stop services. The administrator helper selects a fixed list of
   handlers of Windows' Disk Cleanup (`StateFlags<n>`), switches all others off, checks that, and runs
   `cleanmgr /sagerun:<n>`. Handlers for Downloads, the Recycle Bin and the reset files are never in the list.
+- Replaced system files go with `DISM /StartComponentCleanup` (never `/ResetBase`): on a test machine Disk Cleanup's own
+  "Update Cleanup" reported success without doing it.
+- Disk Cleanup often hangs after its last file until its window gets a message (a known Windows bug), so the helper sends
+  its windows an empty message every 2 seconds (`core/src/system/wake-windows.ts`).
 - Three choices, none picked: update files, older drivers, earlier version of Windows (only when its folders exist).
 - Sizes are not known without administrator rights, so the free space is measured before and after.
 - Refused while Windows waits for a restart. CI runs the real Disk Cleanup for older drivers on its own machine.

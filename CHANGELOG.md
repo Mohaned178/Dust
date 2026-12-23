@@ -21,7 +21,7 @@ Finds far more to clean, from any app, and starts without administrator rights.
 - **Windows leftovers** — error reports, crash dumps, thumbnail and icon caches, and Windows setup and update logs older than 7 days.
 - **Large files** — your own files of 100 MB or more, in a list of their own. They are never selected for you and never counted as space that can be cleaned. Files that belong to programs, projects or synced folders are left out.
 - **Shrink virtual disks** — the disks of WSL and Docker grow but never shrink by themselves. Dust reads how much of each is marked as empty and lets Windows give that back, without administrator rights and without touching the files inside. The program that uses the disk must be closed; Dust does not close it for you.
-- **Windows files** — replaced update files, older drivers and an earlier version of Windows. Dust does not delete these itself: it starts the Disk Cleanup of Windows for exactly what you picked, and measures the free space before and after. Nothing is picked for you, and it cannot be undone.
+- **Windows files** — replaced update files, older drivers and an earlier version of Windows. Dust does not delete these itself: it starts Windows' own tools (Disk Cleanup and DISM) for exactly what you picked, and measures the free space before and after. Nothing is picked for you, and it cannot be undone.
 - **"Needs administrator" items in the Clean dialog** — shared items such as Windows Temp start unticked, and ticking them leads to one Windows prompt.
 
 ### Changed

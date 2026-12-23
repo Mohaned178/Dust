@@ -376,13 +376,13 @@ describe('Clean up results', () => {
     });
     await user.click(await screen.findByRole('button', { name: 'Windows files' }));
     const dialog = await screen.findByRole('dialog', { name: 'Windows files' });
-    const go = await within(dialog).findByRole('button', { name: 'Remove with Disk Cleanup' });
+    const go = await within(dialog).findByRole('button', { name: 'Let Windows remove these' });
     for (const box of within(dialog).getAllByRole('checkbox')) expect(box).not.toBeChecked();
     expect(go).toBeDisabled();
     await user.click(within(dialog).getByRole('checkbox', { name: 'Earlier version of Windows (20 GB)' }));
     await user.click(go);
     expect(runWindowsCleanup).toHaveBeenCalledExactlyOnceWith(['previous-windows']);
-    expect(within(dialog).getByText(/Disk Cleanup is working/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Windows is cleaning up/)).toBeInTheDocument();
     act(() => finish({ ok: true, freedBytes: 19 * GB }));
     const done = await screen.findByRole('dialog', { name: 'Windows is done' });
     expect(within(done).getByText(/19 GB more free space/)).toBeInTheDocument();
@@ -401,7 +401,7 @@ describe('Clean up results', () => {
     });
     await user.click(await screen.findByRole('button', { name: 'Windows files' }));
     expect(await screen.findByText(/Restart your PC, then try again/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Remove with Disk Cleanup' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Let Windows remove these' })).not.toBeInTheDocument();
   });
 
   it('says so when there is nothing to clean', async () => {

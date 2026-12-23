@@ -24,6 +24,7 @@ function fakeWindows(overrides: Partial<WindowsCleanupTools> = {}) {
       cleaned.push([...registry].filter(([, values]) => values.get(`StateFlags${slot}`) === 2).map(([name]) => name));
       return 0;
     }),
+    cleanComponents: vi.fn(async () => 0),
     ...overrides,
   };
   const leftOver = () => [...registry.values()].reduce((sum, values) => sum + values.size, 0);
@@ -36,6 +37,20 @@ describe('cleaning with Disk Cleanup', () => {
     expect(await cleanWithWindows(['updates', 'previous-windows'], tools)).toEqual({ ok: true });
     expect(cleaned).toEqual([[...HANDLERS.updates, ...HANDLERS['previous-windows']]]);
     expect(leftOver()).toBe(0);
+  });
+
+  it('uses DISM for replaced system files, only when updates were picked and Disk Cleanup went well', async () => {
+    const drivers = fakeWindows();
+    await cleanWithWindows(['drivers'], drivers.tools);
+    expect(drivers.tools.cleanComponents).not.toHaveBeenCalled();
+    const restart = fakeWindows({ cleanComponents: vi.fn(async () => 3010) });
+    expect(await cleanWithWindows(['updates'], restart.tools)).toEqual({ ok: true });
+    expect(restart.tools.cleanComponents).toHaveBeenCalledOnce();
+    const broken = fakeWindows({ cleanComponents: async () => 87 });
+    expect(await cleanWithWindows(['updates'], broken.tools)).toEqual({ ok: false, reason: 'stopped' });
+    const early = fakeWindows({ run: async () => 1 });
+    await cleanWithWindows(['updates'], early.tools);
+    expect(early.tools.cleanComponents).not.toHaveBeenCalled();
   });
 
   it('can never select personal files or what a reset needs', () => {
