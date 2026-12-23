@@ -140,15 +140,21 @@ async function onVolumes(): Promise<number> {
       detach(work, file);
     }
   }
-  rmSync(work, { recursive: true, force: true });
+  try {
+    rmSync(work, { recursive: true, force: true });
+  } catch (error) {
+    // The machine is thrown away; what counts is whether the scans were right.
+    console.log(`\nleft behind: ${String(error)}`);
+  }
   return wrong;
 }
 
 function detach(work: string, file: string): void {
   try {
     diskpart(work, [`select vdisk file="${file}"`, 'detach vdisk']);
-  } catch {
-    console.log('  the drive could not be detached');
+  } catch (error) {
+    const output = String((error as { stdout?: unknown }).stdout ?? error).trim();
+    console.log(`  the drive could not be detached: ${output.split(/\r?\n/).filter(Boolean).slice(-2).join(' ')}`);
   }
 }
 

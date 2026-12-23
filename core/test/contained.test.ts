@@ -91,17 +91,33 @@ describe.runIf(process.platform === 'win32')('deleting through open handles', ()
     symlinkSync(target, path, 'junction');
   }
 
-  function swapWhen(moment: string, at: string, path: string): { hook: ContainedOptions['hook']; done: () => boolean } {
+  interface Attack {
+    hook: ContainedOptions['hook'];
+    done: () => boolean;
+    /** Windows did not allow it: older versions do not let anything in an open folder be renamed. */
+    refused: () => boolean;
+  }
+
+  function attackWhen(moment: string, at: string, attack: () => void): Attack {
     let done = false;
+    let refused = false;
     return {
       hook: (when, where) => {
         if (done || when !== moment || where !== at) return;
         done = true;
-        swap(path);
+        try {
+          attack();
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EBUSY') throw error;
+          refused = true;
+        }
       },
       done: () => done,
+      refused: () => refused,
     };
   }
+
+  const swapWhen = (moment: string, at: string, path: string): Attack => attackWhen(moment, at, () => swap(path));
 
   beforeEach(() => {
     fixture = new Fixture();
@@ -263,6 +279,11 @@ describe.runIf(process.platform === 'win32')('deleting through open handles', ()
       const outcome = await remove(temp, { ...options, hook: attack.hook });
 
       expect(attack.done()).toBe(true);
+      if (attack.refused()) {
+        // Nothing was swapped, so its own file is deleted. What lies outside is checked after every test.
+        expect(outcome).toMatchObject({ deletedBytes: 4, errors: [] });
+        return;
+      }
       expect(outcome).toMatchObject({ deletedBytes: 0, errors: [{ path: join(temp, rel), code: 'ELINK' }] });
       expect(existsSync(join(temp, parent, 'deep-moved', 'b.tmp'))).toBe(true);
     });
@@ -315,14 +336,16 @@ describe.runIf(process.platform === 'win32')('deleting through open handles', ()
 
     it('does not delete a folder that takes the place of a listed file', async () => {
       const file = fixture.file('Temp/x', 'mine');
-      const outcome = await remove(temp, {
-        ...options,
-        hook: (moment, path) => {
-          if (moment !== 'open' || path !== file || statSync(file).isDirectory()) return;
-          renameSync(file, `${file}-moved`);
-          fixture.file('Temp/x/new.tmp', 'new');
-        },
+      const attack = attackWhen('open', file, () => {
+        renameSync(file, `${file}-moved`);
+        fixture.file('Temp/x/new.tmp', 'new');
       });
+      const outcome = await remove(temp, { ...options, hook: attack.hook });
+      expect(attack.done()).toBe(true);
+      if (attack.refused()) {
+        expect(outcome).toMatchObject({ deletedBytes: 4, errors: [] });
+        return;
+      }
       expect(outcome).toMatchObject({ deletedBytes: 0, errors: [{ path: file, code: 'CHANGED' }] });
       expect(existsSync(join(temp, 'x', 'new.tmp'))).toBe(true);
     });

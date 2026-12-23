@@ -1,4 +1,13 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -180,7 +189,8 @@ describe.runIf(process.platform === 'win32')('asking Windows before deleting', (
   });
 
   beforeEach(() => {
-    root = mkdtempSync(join(tmpdir(), 'dust-managed-'));
+    // The rules offer the resolved path; TEMP can be a short one (C:\Users\RUNNER~1).
+    root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dust-managed-')));
     tagged = [];
     junctions = [];
     guard = {

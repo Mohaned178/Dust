@@ -96,8 +96,8 @@ describe('Developer: the list', () => {
     expect(screen.getAllByText('Rebuild with npm ci').length).toBeGreaterThan(0);
     expect(screen.getByText('Rebuild with pnpm install')).toBeInTheDocument();
     // The total is the sum of the rows, and nothing is scored.
-    expect(screen.getByText('1.2 GB')).toBeInTheDocument();
-    expect(screen.getByText(/across 7 projects/)).toBeInTheDocument();
+    // Home has the same total and can still be fading out.
+    expect(screen.getByText(/across 7 projects/).parentElement).toHaveTextContent('1.2 GB across 7 projects');
     expect(screen.queryByText(/^Dead$|score|issues/i)).toBeNull();
   });
 

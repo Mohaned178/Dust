@@ -146,7 +146,7 @@ describe('listVolumes', () => {
     }
   });
 
-  it('keeps volume discovery working when the storage cmdlets fail', { timeout: 30_000 }, (ctx) => {
+  it('keeps volume discovery working when the storage cmdlets fail', { timeout: 90_000 }, (ctx) => {
     if (process.platform !== 'win32') {
       ctx.skip();
       return;
@@ -158,7 +158,8 @@ describe('listVolumes', () => {
     ].join('\n');
     const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', shadowed], {
       encoding: 'utf8',
-      timeout: 15_000,
+      // The first PowerShell of a fresh machine can take longer than 15 seconds.
+      timeout: 75_000,
     });
     const volumes = parseVolumesJson(raw);
     expect(volumes.length).toBeGreaterThan(0);
