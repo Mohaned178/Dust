@@ -15,6 +15,7 @@ const ERROR_PATH_NOT_FOUND = 3;
 const ERROR_ACCESS_DENIED = 5;
 const REG_SZ = 1;
 const REG_BINARY = 3;
+const REG_DWORD = 4;
 
 interface WriteApi {
   create: (
@@ -67,8 +68,21 @@ function check(status: number, action: string): void {
   throw new Error(status === ERROR_ACCESS_DENIED ? 'Access is denied' : `${action} failed (${status})`);
 }
 
-/** Writes text (REG_SZ) or bytes (REG_BINARY), creating the key when it is missing. Throws when Windows refuses. */
-export function writeRegistryValue(hive: RegistryHive, path: string, name: string, value: string | Buffer): void {
+function encode(value: string | Buffer | number): { type: number; data: Buffer } {
+  if (typeof value === 'string') return { type: REG_SZ, data: Buffer.from(`${value}\0`, 'utf16le') };
+  if (typeof value !== 'number') return { type: REG_BINARY, data: value };
+  const data = Buffer.alloc(4);
+  data.writeUInt32LE(value);
+  return { type: REG_DWORD, data };
+}
+
+/** Writes text (REG_SZ), bytes (REG_BINARY) or a number (REG_DWORD), creating a missing key. Throws when refused. */
+export function writeRegistryValue(
+  hive: RegistryHive,
+  path: string,
+  name: string,
+  value: string | Buffer | number,
+): void {
   const api = loadApi();
   const key = [0];
   check(
@@ -76,11 +90,8 @@ export function writeRegistryValue(hive: RegistryHive, path: string, name: strin
     'Opening the registry key',
   );
   try {
-    const data = typeof value === 'string' ? Buffer.from(`${value}\0`, 'utf16le') : value;
-    check(
-      api.set(key[0]!, name, 0, typeof value === 'string' ? REG_SZ : REG_BINARY, data, data.length),
-      'Writing the registry value',
-    );
+    const { type, data } = encode(value);
+    check(api.set(key[0]!, name, 0, type, data, data.length), 'Writing the registry value');
   } finally {
     api.close(key[0]!);
   }

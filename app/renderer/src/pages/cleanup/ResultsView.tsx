@@ -43,7 +43,7 @@ import { UsageBar } from '../../ui/UsageBar';
 import { ItemDetails } from './ItemDetails';
 import { ItemList } from './ItemList';
 import type { ItemListHandlers } from './ItemList';
-import { openCleanDialog, openShrinkDialog } from './openClean';
+import { openCleanDialog, openShrinkDialog, openWindowsDialog } from './openClean';
 
 /** The same wrapper in every state. Another one would recreate the page heading, and it would lose the focus. */
 const PAGE = 'flex h-full flex-col';
@@ -94,8 +94,7 @@ function FilterChip({
 const NOTE_TEXT: Record<SpaceNote['kind'], string> = {
   'virtual-disk':
     'Virtual disks. Each holds a whole system, such as Linux or a virtual machine. They grow, but do not shrink by themselves when files in them are deleted.',
-  'old-windows':
-    'Left by a Windows upgrade. Remove them in Settings, System, Storage, Temporary files. You cannot go back after that.',
+  'old-windows': 'Left by a Windows upgrade. Windows can remove them for you.',
 };
 
 /** A large thing Dust does not offer. A disk says how much of it is empty, read from the disk itself. */
@@ -141,7 +140,7 @@ function Overview({
   ownerOf,
   onOpen,
   notes,
-  onReveal,
+  onWindowsFiles,
   onShrink,
 }: {
   root: string;
@@ -152,7 +151,7 @@ function Overview({
   ownerOf: (path: string) => ItemOwner;
   onOpen: (path: string) => void;
   notes: ReadonlyArray<SpaceNote>;
-  onReveal: (path: string) => void;
+  onWindowsFiles: () => void;
   onShrink: (path: string) => void;
 }) {
   return (
@@ -233,7 +232,7 @@ function Overview({
                       <NoteRow
                         root={root}
                         note={note}
-                        onOpen={() => (kind === 'virtual-disk' ? onShrink(note.path) : onReveal(note.path))}
+                        onOpen={() => (kind === 'virtual-disk' ? onShrink(note.path) : onWindowsFiles())}
                       />
                     </li>
                   ))}
@@ -262,6 +261,18 @@ export function ResultsView({ root, category }: ResultsViewProps) {
   const sort = useCleanupStore((state) => state.sort);
   const active = useCleanupStore((state) => state.active);
   const [query, setQuery] = useState('');
+  /** The drive with Windows on it, when Disk Cleanup can remove something there. */
+  const [windowsRoot, setWindowsRoot] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    api.getWindowsCleanup().then(
+      (state) => current && setWindowsRoot(state !== null && state.parts.length > 0 ? state.root : null),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [api]);
 
   // Shows the last results at once and reads them again behind them; hidden pages stop doing this.
   useEffect(() => {
@@ -401,8 +412,19 @@ export function ResultsView({ root, category }: ResultsViewProps) {
   const empty = rows.length === 0;
   const activeRow = rows.find((row) => row.path === active);
 
+  const openWindowsFiles = () =>
+    openWindowsDialog(dialogs, {
+      oldWindowsBytes: data.notes.reduce((sum, note) => sum + (note.kind === 'old-windows' ? note.bytes : 0), 0),
+    });
+
   const links = (
     <>
+      {windowsRoot === null || windowsRoot.toLowerCase() !== root.toLowerCase() ? null : (
+        <Button variant="subtle" onClick={openWindowsFiles}>
+          Windows files
+          <ChevronRightIcon className="size-4" aria-hidden="true" />
+        </Button>
+      )}
       {developer !== undefined && developer.bytes > 0 ? (
         <Button variant="subtle" onClick={() => navigate('developer', { root })}>
           Developer projects {formatBytes(developer.bytes)}
@@ -514,7 +536,7 @@ export function ResultsView({ root, category }: ResultsViewProps) {
                     onOpen={(path) => useCleanupStore.getState().setActive(path)}
                     notes={data.notes}
                     onShrink={(path) => openShrinkDialog(dialogs, { root, path })}
-                    onReveal={(path) => void api.revealPath(path).catch(() => {})}
+                    onWindowsFiles={openWindowsFiles}
                   />
                 ) : (
                   <ItemDetails

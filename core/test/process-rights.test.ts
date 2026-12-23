@@ -62,6 +62,9 @@ describe.runIf(process.platform === 'win32')('native Windows calls', () => {
     it('writes and deletes text and bytes', () => {
       writeRegistryValue('HKCU', key, 'text', 'C:\\Program Files\\żółć.exe "x"');
       writeRegistryValue('HKCU', key, 'bytes', Buffer.from([3, 0, 1]));
+      writeRegistryValue('HKCU', key, 'number', 2);
+      expect(readRegistryValues('HKCU', key)?.get('number')).toMatchObject({ type: 'dword' });
+      expect(Number(readRegistryValues('HKCU', key)?.get('number')?.value)).toBe(2);
       const values = readRegistryValues('HKCU', key)!;
       expect(registryValueToString(values.get('text'))).toBe('C:\\Program Files\\żółć.exe "x"');
       expect(values.get('bytes')).toMatchObject({ type: 'binary', value: Buffer.from([3, 0, 1]) });

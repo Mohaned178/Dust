@@ -15,6 +15,7 @@ import type {
 } from '../shared/ipc';
 import type { EngineHost } from './host/engine-host';
 import type { HoldingService } from './host/holding-host';
+import type { WindowsCleanup } from './host/windows-cleanup';
 import { instrument } from './host/instrument';
 
 export interface IpcRegistrar {
@@ -97,6 +98,7 @@ export function registerIpcHandlers(
   getUninstallLaunchHint: () => UninstallLaunchHint | null = () => null,
   updates: UpdateActions | null = null,
   holding: HoldingService | null = null,
+  windows: WindowsCleanup | null = null,
 ): () => void {
   registrar.handle(IPC.dashboardGet, () => timed('dashboardGet', () => host.getDashboard()));
   registrar.handle(IPC.scanStart, (_event, volume) => host.startAnalyze(typeof volume === 'string' ? volume : ''));
@@ -128,6 +130,10 @@ export function registerIpcHandlers(
   registrar.handle(IPC.itemOwners, (_event, paths) => host.getItemOwners(parseStrings(paths)));
   registrar.handle(IPC.itemInspect, (_event, root, path) =>
     host.inspectItem(typeof root === 'string' ? root : '', typeof path === 'string' ? path : ''),
+  );
+  registrar.handle(IPC.windowsCleanupGet, () => windows?.state() ?? null);
+  registrar.handle(IPC.windowsCleanupRun, (_event, parts) =>
+    windows === null ? { ok: false, reason: 'unavailable', freedBytes: 0 } : windows.run(parseStrings(parts)),
   );
   registrar.handle(IPC.diskCheck, (_event, root, path) =>
     host.disks.check(typeof root === 'string' ? root : '', typeof path === 'string' ? path : ''),

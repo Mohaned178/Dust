@@ -35,6 +35,7 @@ import { readAppIconDataUrl } from './app-icon';
 import type { EngineHost } from './host/engine-host';
 import { createEngineHost } from './host/engine-host';
 import { createHoldingService } from './host/holding-host';
+import { createWindowsCleanup } from './host/windows-cleanup';
 import { reportSamples } from './host/instrument';
 import { createFilePublisherLoader, createStartupService } from './host/startup';
 import { resolveWorkerPath } from './paths';
@@ -409,6 +410,7 @@ function startDust(): void {
         () => uninstallLaunchHint,
         updates,
         holding,
+        createWindowsCleanup({ windowsDir, clean: elevatedTasks.cleanWindows }),
       );
       // Settle a move interrupted by a crash and free expired holding sessions, after the window is up so a large
       // purge never delays the first paint.

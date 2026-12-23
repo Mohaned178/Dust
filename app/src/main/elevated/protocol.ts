@@ -18,7 +18,12 @@ export interface MachineCleanItem {
 
 export type StartupToggleAction = 'enable' | 'disable';
 
+/** What Windows' own Disk Cleanup can be asked to remove. */
+export const WINDOWS_PARTS = ['updates', 'drivers', 'previous-windows'] as const;
+export type WindowsPart = (typeof WINDOWS_PARTS)[number];
+
 export type ElevatedJob =
+  | { kind: 'windows-cleanup'; parts: WindowsPart[] }
   | { kind: 'clean-machine-items'; items: MachineCleanItem[] }
   | { kind: 'startup-toggle'; id: string; action: StartupToggleAction };
 
@@ -77,16 +82,33 @@ function parseItems(value: unknown): MachineCleanItem[] | null {
   return items;
 }
 
+function parseParts(value: unknown): WindowsPart[] | null {
+  if (!Array.isArray(value) || value.length === 0 || new Set(value).size !== value.length) return null;
+  const parts = WINDOWS_PARTS.filter((part) => value.includes(part));
+  return parts.length === value.length ? parts : null;
+}
+
+const JOB_KEYS: Record<ElevatedJob['kind'], readonly string[]> = {
+  'clean-machine-items': ['items'],
+  'startup-toggle': ['id', 'action'],
+  'windows-cleanup': ['parts'],
+};
+
 export function validateTask(value: unknown): ElevatedTask | null {
   const kind = (value as { kind?: unknown } | null | undefined)?.kind;
-  const own = kind === 'clean-machine-items' ? ['items'] : kind === 'startup-toggle' ? ['id', 'action'] : null;
-  if (own === null || !hasExactKeys(value, ['v', 'pipe', 'nonce', 'kind', ...own])) return null;
+  if (typeof kind !== 'string' || !Object.hasOwn(JOB_KEYS, kind)) return null;
+  const own = JOB_KEYS[kind as ElevatedJob['kind']];
+  if (!hasExactKeys(value, ['v', 'pipe', 'nonce', 'kind', ...own])) return null;
   const { v, pipe, nonce } = value;
   if (v !== 1 || typeof pipe !== 'string' || typeof nonce !== 'string') return null;
   if (!HEX_128.test(pipe) || !HEX_128.test(nonce)) return null;
   if (kind === 'clean-machine-items') {
     const items = parseItems(value.items);
     return items === null ? null : { v, pipe, nonce, kind, items };
+  }
+  if (kind === 'windows-cleanup') {
+    const parts = parseParts(value.parts);
+    return parts === null ? null : { v, pipe, nonce, kind, parts };
   }
   const { id, action } = value;
   if (typeof id !== 'string' || !STARTUP_ID.test(id)) return null;
@@ -161,7 +183,12 @@ export interface MachineItemResult {
 const STARTUP_REASONS = ['not-found', 'protected', 'conflict', 'windows-disabled', 'needs-admin', 'failed'] as const;
 export type StartupTaskReason = (typeof STARTUP_REASONS)[number];
 
+const WINDOWS_REASONS = ['restart-needed', 'unavailable', 'stopped', 'failed'] as const;
+export type WindowsCleanupReason = (typeof WINDOWS_REASONS)[number];
+
 export type HelperMessage =
+  | { type: 'windows'; ok: true }
+  | { type: 'windows'; ok: false; reason: WindowsCleanupReason }
   | { type: 'item'; result: MachineItemResult }
   | { type: 'startup'; ok: true }
   | { type: 'startup'; ok: false; reason: StartupTaskReason }
@@ -218,6 +245,12 @@ export function parseMessage(line: string, task: ElevatedTask): HelperMessage | 
   if (type === 'item' && task.kind === 'clean-machine-items' && has('result')) {
     const result = parseItemResult(envelope.result, task.items.length);
     return result === null ? null : { type, result };
+  }
+  if (type === 'windows' && task.kind === 'windows-cleanup') {
+    if (envelope.ok === true) return has('ok') ? { type, ok: true } : null;
+    if (envelope.ok !== false || !has('ok', 'reason')) return null;
+    const reason = WINDOWS_REASONS.find((entry) => entry === envelope.reason);
+    return reason === undefined ? null : { type, ok: false, reason };
   }
   if (type === 'startup' && task.kind === 'startup-toggle') {
     if (envelope.ok === true) return has('ok') ? { type, ok: true } : null;

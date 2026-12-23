@@ -33,4 +33,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - name: Try the real Disk Cleanup on this throwaway machine
+        run: npm test -w app -- windows-cleanup-real
+        env:
+          DUST_REAL_DISK_CLEANUP: '1'
       - run: npm run build:app

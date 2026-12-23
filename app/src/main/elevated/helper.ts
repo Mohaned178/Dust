@@ -10,10 +10,12 @@ import { cleanMachineItems } from './clean-task';
 import { encodeMessage, parseTaskArgument, pipePath } from './protocol';
 import type { ElevatedTask, HelperMessage } from './protocol';
 import { toggleMachineStartup } from './startup-task';
-import { CLEAN_TIMEOUT_MS, STARTUP_TIMEOUT_MS } from './tasks';
+import { CLEAN_TIMEOUT_MS, STARTUP_TIMEOUT_MS, WINDOWS_TIMEOUT_MS } from './tasks';
+import { cleanWithWindows, windowsCleanupTools } from './windows-cleanup';
 
 // The administrator helper: the same program, started by Dust through the Windows prompt to do one task without a
-// window. It answers over the pipe, takes no commands from it, starts no other program and ends when it is done.
+// window. It answers over the pipe, takes no commands from it and ends when it is done. The only program it ever starts
+// is the Disk Cleanup of Windows, with fixed arguments.
 
 export const EXIT_OK = 0;
 export const EXIT_BAD_REQUEST = 10;
@@ -22,6 +24,11 @@ export const EXIT_NO_PIPE = 12;
 export const EXIT_TOO_LONG = 13;
 
 const CONNECT_TIMEOUT_MS = 10_000;
+const LIMITS: Record<ElevatedTask['kind'], number> = {
+  'clean-machine-items': CLEAN_TIMEOUT_MS,
+  'startup-toggle': STARTUP_TIMEOUT_MS,
+  'windows-cleanup': WINDOWS_TIMEOUT_MS,
+};
 
 /**
  * Any program of the signed-in user can change that user's environment variables, and this process was given them.
@@ -82,6 +89,10 @@ async function perform(
     await cleanMachineItems(task.items, { folders }, (result) => send({ type: 'item', result }));
     return;
   }
+  if (task.kind === 'windows-cleanup') {
+    send({ type: 'windows', ...(await cleanWithWindows(task.parts, windowsCleanupTools(folders.windowsDir))) });
+    return;
+  }
   const store = createMachineStartupStore({
     windowsDir: folders.windowsDir,
     programData: folders.programData,
@@ -118,8 +129,7 @@ export function runElevatedHelper(argv: readonly string[]): void {
     }
     app.exit(code);
   };
-  const limit = (task.kind === 'clean-machine-items' ? CLEAN_TIMEOUT_MS : STARTUP_TIMEOUT_MS) + 5_000;
-  setTimeout(() => end(EXIT_TOO_LONG), limit);
+  setTimeout(() => end(EXIT_TOO_LONG), LIMITS[task.kind] + 5_000);
 
   void (async () => {
     // Nothing is done for a Dust that is no longer there to hear about it.
@@ -127,11 +137,13 @@ export function runElevatedHelper(argv: readonly string[]): void {
     if (pipe === null) return end(EXIT_NO_PIPE);
     let finished = false;
     pipe.on('close', () => {
-      if (!finished) end(EXIT_NO_PIPE);
+      // Disk Cleanup goes on without Dust, and its settings must be taken back when it is done.
+      if (!finished && task.kind !== 'windows-cleanup') end(EXIT_NO_PIPE);
     });
     try {
       await perform(task, folders, (message) => pipe.write(encodeMessage(task.nonce, message)));
       finished = true;
+      if (pipe.destroyed) return end(EXIT_OK);
       pipe.end(encodeMessage(task.nonce, { type: 'done' }), () => end(EXIT_OK));
     } catch {
       // Without "done", Dust treats every item it has no answer for as not cleaned.

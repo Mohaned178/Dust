@@ -25,7 +25,8 @@ const encodeRaw = (value: unknown): string =>
 
 describe('the task on the command line', () => {
   it('survives the way there', () => {
-    for (const task of [clean(), clean('C:\\ProgramData\\żółć\\a b'), toggle]) {
+    const windows: ElevatedTask = { ...ids, kind: 'windows-cleanup', parts: ['updates', 'previous-windows'] };
+    for (const task of [clean(), clean('C:\\ProgramData\\żółć\\a b'), toggle, windows]) {
       expect(parseTaskArgument(['Dust.exe', encodeTaskArgument(task)!])).toEqual(task);
     }
   });
@@ -70,6 +71,13 @@ describe('the task on the command line', () => {
       { ...clean(), pipe: '..\\evil' },
       { ...clean(), nonce: 'B'.repeat(32) },
       { ...clean(), kind: 'run-program' },
+      { ...clean(), kind: 'toString' },
+      { ...ids, kind: 'windows-cleanup' },
+      { ...ids, kind: 'windows-cleanup', parts: [] },
+      { ...ids, kind: 'windows-cleanup', parts: 'updates' },
+      { ...ids, kind: 'windows-cleanup', parts: ['updates', 'updates'] },
+      { ...ids, kind: 'windows-cleanup', parts: ['DownloadsFolder'] },
+      { ...ids, kind: 'windows-cleanup', parts: ['updates'], slot: 1 },
       { ...clean(), items: [] },
       { ...clean(), items: [{ ...item, force: true }] },
       { ...clean(), items: [{ path: item.path }] },

@@ -11,6 +11,7 @@ import type {
   CleanItemPreview,
   CleanPreview,
   DiskShrinkResult,
+  WindowsCleanupResult,
   CleanReport,
   DustApi,
   ResultRow,
@@ -360,6 +361,47 @@ describe('Clean up results', () => {
     act(() => finish({ ok: true, stopped: false, bytesBefore: 33 * GB, bytesAfter: 4 * GB }));
     const done = await screen.findByRole('dialog', { name: 'Disk shrunk' });
     expect(within(done).getByText('29 GB')).toBeInTheDocument();
+  });
+
+  it('lets Windows remove its own files only for what was picked, and reports the measured space', async () => {
+    const user = userEvent.setup();
+    let finish!: (result: WindowsCleanupResult) => void;
+    const runWindowsCleanup = vi.fn(() => new Promise<WindowsCleanupResult>((resolve) => (finish = resolve)));
+    const state = { root: 'C:\\', restartNeeded: false, running: false, last: null };
+    await openResults({
+      getResultsSummary: async () =>
+        summary({ notes: [{ path: 'C:\\Windows.old', bytes: 20 * GB, kind: 'old-windows' }] }),
+      getWindowsCleanup: async () => ({ ...state, parts: ['updates', 'drivers', 'previous-windows'] }),
+      runWindowsCleanup,
+    });
+    await user.click(await screen.findByRole('button', { name: 'Windows files' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Windows files' });
+    const go = await within(dialog).findByRole('button', { name: 'Remove with Disk Cleanup' });
+    for (const box of within(dialog).getAllByRole('checkbox')) expect(box).not.toBeChecked();
+    expect(go).toBeDisabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: 'Earlier version of Windows (20 GB)' }));
+    await user.click(go);
+    expect(runWindowsCleanup).toHaveBeenCalledExactlyOnceWith(['previous-windows']);
+    expect(within(dialog).getByText(/Disk Cleanup is working/)).toBeInTheDocument();
+    act(() => finish({ ok: true, freedBytes: 19 * GB }));
+    const done = await screen.findByRole('dialog', { name: 'Windows is done' });
+    expect(within(done).getByText(/19 GB more free space/)).toBeInTheDocument();
+  });
+
+  it('asks for a restart first when Windows has an update to finish', async () => {
+    const user = userEvent.setup();
+    await openResults({
+      getWindowsCleanup: async () => ({
+        root: 'C:\\',
+        parts: ['updates'],
+        restartNeeded: true,
+        running: false,
+        last: null,
+      }),
+    });
+    await user.click(await screen.findByRole('button', { name: 'Windows files' }));
+    expect(await screen.findByText(/Restart your PC, then try again/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove with Disk Cleanup' })).not.toBeInTheDocument();
   });
 
   it('says so when there is nothing to clean', async () => {

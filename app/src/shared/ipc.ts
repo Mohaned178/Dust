@@ -28,6 +28,8 @@ export const IPC = {
   resultsSearch: 'dust:results:search',
   itemOwners: 'dust:items:owners',
   itemInspect: 'dust:items:inspect',
+  windowsCleanupGet: 'dust:windows-cleanup:get',
+  windowsCleanupRun: 'dust:windows-cleanup:run',
   diskCheck: 'dust:disks:check',
   diskShrink: 'dust:disks:shrink',
   diskShrinkGet: 'dust:disks:progress',
@@ -201,6 +203,27 @@ export interface SpaceNote {
   path: string;
   bytes: number;
   kind: 'virtual-disk' | 'old-windows';
+}
+
+export type WindowsPart = 'updates' | 'drivers' | 'previous-windows';
+
+export type WindowsCleanupResult =
+  | { ok: true; freedBytes: number }
+  | {
+      ok: false;
+      reason: 'declined' | 'no-rights' | 'restart-needed' | 'unavailable' | 'stopped' | 'failed' | 'busy';
+      freedBytes: number;
+    };
+
+export interface WindowsCleanupState {
+  /** The drive Windows is on. */
+  root: string;
+  /** What Windows' own Disk Cleanup can remove on this PC. */
+  parts: WindowsPart[];
+  restartNeeded: boolean;
+  running: boolean;
+  /** How the last one since Dust started ended. */
+  last: WindowsCleanupResult | null;
 }
 
 type DiskProblem = 'in-use' | 'no-access' | 'unsupported' | 'gone' | 'not-listed';
@@ -710,6 +733,9 @@ export interface DustApi {
   getItemOwners(paths: string[]): Promise<ItemOwner[]>;
   /** Reads one offered item from the disk now. Changes nothing. */
   inspectItem(root: string, path: string): Promise<InspectItemResult>;
+  getWindowsCleanup(): Promise<WindowsCleanupState | null>;
+  /** Asks for administrator rights, then lets Windows remove these. Resolves when Windows is done. */
+  runWindowsCleanup(parts: WindowsPart[]): Promise<WindowsCleanupResult>;
   /** How much of a virtual disk from the last scan is marked as empty. Changes nothing. */
   checkDisk(root: string, path: string): Promise<DiskCheckResult>;
   /** Gives the empty part back to the drive. Resolves when it is done, stopped or refused. */

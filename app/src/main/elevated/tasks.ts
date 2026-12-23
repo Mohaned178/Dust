@@ -11,6 +11,8 @@ import type {
   MachineItemResult,
   StartupTaskReason,
   StartupToggleAction,
+  WindowsCleanupReason,
+  WindowsPart,
 } from './protocol';
 
 // The side of the administrator helper that runs in the normal, unelevated Dust: open a pipe, start the helper
@@ -56,7 +58,12 @@ export interface MachineCleanOutcome {
 
 export type StartupTaskOutcome = { ok: true } | { ok: false; reason: StartupTaskReason | 'declined' };
 
+export type WindowsCleanupOutcome =
+  { ok: true } | { ok: false; reason: WindowsCleanupReason | 'declined' | 'no-rights' };
+
 export interface ElevatedTasks {
+  /** Can take many minutes. Other tasks do not wait for it. */
+  cleanWindows(parts: readonly WindowsPart[]): Promise<WindowsCleanupOutcome>;
   cleanMachineItems(items: readonly MachineCleanItem[]): Promise<MachineCleanOutcome>;
   toggleStartup(id: string, action: StartupToggleAction): Promise<StartupTaskOutcome>;
 }
@@ -64,6 +71,8 @@ export interface ElevatedTasks {
 const CONNECT_TIMEOUT_MS = 60_000;
 export const CLEAN_TIMEOUT_MS = 30 * 60_000;
 export const STARTUP_TIMEOUT_MS = 60_000;
+/** Windows needs up to an hour for old updates on a slow PC. */
+export const WINDOWS_TIMEOUT_MS = 3 * 60 * 60_000;
 const POLL_MS = 250;
 /** Answers written just before the helper ended may still be on their way. */
 const DRAIN_MS = 1_000;
@@ -185,6 +194,15 @@ export function createElevatedTasks(deps: ElevatedTasksDeps): ElevatedTasks {
   };
 
   return {
+    async cleanWindows(parts) {
+      const job: ElevatedJob = { kind: 'windows-cleanup', parts: [...parts] };
+      const { end, messages } = await runElevatedTask(job, deps, WINDOWS_TIMEOUT_MS);
+      if (end === 'declined') return { ok: false, reason: 'declined' };
+      const answer = messages.find((message) => message.type === 'windows');
+      if (answer !== undefined) return answer.ok ? { ok: true } : { ok: false, reason: answer.reason };
+      if (messages.some((message) => message.type === 'not-elevated')) return { ok: false, reason: 'no-rights' };
+      return { ok: false, reason: end === 'not-started' ? 'failed' : 'stopped' };
+    },
     cleanMachineItems: (items) =>
       inTurn(async () => {
         const results: Array<MachineItemResult | null> = items.map(() => null);

@@ -14,7 +14,7 @@ This plan replaces workstreams 3, 3b, 5 and 6 of `docs/ENHANCEMENT-PLAN.md`; the
 
 ## Current status
 
-Branch `feat/ui-overhaul`. Updated 2026-12-22.
+Branch `feat/ui-overhaul`. Updated 2026-12-23. Version 2.1.0 is released from T00–T02, T04–T07, T09, T14 and T27.
 
 | Id  | Task                                                      | Release | Status |
 | --- | --------------------------------------------------------- | ------- | ------ |
@@ -32,7 +32,7 @@ Branch `feat/ui-overhaul`. Updated 2026-12-22.
 | T11 | Scan history ("what grew") and "Freed so far"             | 2.1     | todo   |
 | T12 | Low-disk reminder                                         | 2.1     | todo   |
 | T13 | Command actions (Dust runs a tool instead of deleting)    | 2.1.x   | todo   |
-| T14 | Windows leftovers, part B (Windows Update, `Windows.old`) | 2.1.x   | todo   |
+| T14 | Windows leftovers, part B (Windows Update, `Windows.old`) | 2.1.x   | done   |
 | T15 | Translations: English and Arabic, right-to-left           | 2.2     | todo   |
 | T16 | Store compliance pass                                     | 2.2     | todo   |
 | T17 | Code signing with SignPath                                | 2.2     | todo   |
@@ -68,7 +68,7 @@ Branch `feat/ui-overhaul`. Updated 2026-12-22.
 - Apply to SignPath Foundation now; approval takes weeks and T17 needs it.
 - Pick the Store name if "Dust" is taken (T18).
 - Arabic digits: Western (0–9) or Eastern Arabic (٠–٩)? Proposal: follow the Windows region setting (T15).
-- `Windows.old`: OK to use Windows' own cleanup instead of Dust deleting it (T14)?
+- `Windows.old`: decided on 2026-12-23. Windows' own Disk Cleanup removes it, not Dust (T14).
 
 ## Decisions already made
 
@@ -501,7 +501,15 @@ conda and T26–T29 need it.
 
 **Done when:** all checks pass.
 
-**Result:**
+**Result:** built on 2026-12-23 without T03 and T13 (`app/src/main/elevated/windows-cleanup.ts`,
+`app/src/main/host/windows-cleanup.ts`, `WindowsDialog.tsx`):
+
+- Dust deletes nothing here itself and does not stop services. The administrator helper selects a fixed list of
+  handlers of Windows' Disk Cleanup (`StateFlags<n>`), switches all others off, checks that, and runs
+  `cleanmgr /sagerun:<n>`. Handlers for Downloads, the Recycle Bin and the reset files are never in the list.
+- Three choices, none picked: update files, older drivers, earlier version of Windows (only when its folders exist).
+- Sizes are not known without administrator rights, so the free space is measured before and after.
+- Refused while Windows waits for a restart. CI runs the real Disk Cleanup for older drivers on its own machine.
 
 ---
 

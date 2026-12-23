@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import { IPC } from '../shared/ipc';
 import type {
+  WindowsCleanupResult,
+  WindowsCleanupState,
+  WindowsPart,
   DiskCheckResult,
   DiskShrinkProgress,
   DiskShrinkResult,
@@ -55,6 +58,9 @@ const api: DustApi = {
   searchResults: (root: string, query: string, options?: ResultsSearchOptions) =>
     ipcRenderer.invoke(IPC.resultsSearch, root, query, options ?? {}) as Promise<ResultsSearchResult>,
   getItemOwners: (paths: string[]) => ipcRenderer.invoke(IPC.itemOwners, paths) as Promise<ItemOwner[]>,
+  getWindowsCleanup: () => ipcRenderer.invoke(IPC.windowsCleanupGet) as Promise<WindowsCleanupState | null>,
+  runWindowsCleanup: (parts: WindowsPart[]) =>
+    ipcRenderer.invoke(IPC.windowsCleanupRun, parts) as Promise<WindowsCleanupResult>,
   checkDisk: (root: string, path: string) => ipcRenderer.invoke(IPC.diskCheck, root, path) as Promise<DiskCheckResult>,
   shrinkDisk: (root: string, path: string) =>
     ipcRenderer.invoke(IPC.diskShrink, root, path) as Promise<DiskShrinkResult>,

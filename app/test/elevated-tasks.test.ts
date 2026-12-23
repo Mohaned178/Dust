@@ -77,6 +77,25 @@ describe.runIf(process.platform === 'win32')('the administrator helper as Dust s
     expect(state.closed).toBe(1);
   });
 
+  it('reports how Disk Cleanup ended, also when the helper is lost', async () => {
+    const ending = async (...said: HelperMessage[]) => {
+      const { state, launch } = helperProcess((socket, _task, say) => {
+        for (const message of said) say(message);
+        socket.end();
+      });
+      const outcome = await tasks(launch).cleanWindows(['updates']);
+      expect(parseTaskArgument(state.requests[0]!.args)).toMatchObject({ kind: 'windows-cleanup', parts: ['updates'] });
+      return outcome;
+    };
+    expect(await ending({ type: 'windows', ok: true }, { type: 'done' })).toEqual({ ok: true });
+    const restart = { type: 'windows', ok: false, reason: 'restart-needed' } as const;
+    expect(await ending(restart, { type: 'done' })).toEqual({ ok: false, reason: 'restart-needed' });
+    expect(await ending({ type: 'not-elevated' }, { type: 'done' })).toEqual({ ok: false, reason: 'no-rights' });
+    expect(await ending()).toEqual({ ok: false, reason: 'stopped' });
+    const declined = await tasks(async () => ({ status: 'declined' })).cleanWindows(['updates']);
+    expect(declined).toEqual({ ok: false, reason: 'declined' });
+  });
+
   it('tells apart: declined, not started, and never asked', async () => {
     expect(await tasks(async () => ({ status: 'declined' })).cleanMachineItems(ITEMS)).toEqual({
       end: 'declined',
