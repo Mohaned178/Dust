@@ -1,5 +1,6 @@
 import { dirname } from 'node:path';
-import type { FolderRecord, Marker, ProgressUpdate } from '../model/types';
+import type { FolderRecord, Marker, NotableFile, ProgressUpdate } from '../model/types';
+import { NotableFileList } from '../scanner/notable-files';
 import type { WorkerTransport } from './node-worker';
 import type { DirOpen, PoolLimits, WorkerCommand, WorkerEvent } from './protocol';
 
@@ -20,6 +21,7 @@ export interface CoordinatorResult {
   bytesSeen: number;
   errors: number;
   markers: Marker[];
+  notableFiles: NotableFile[];
   aborted: boolean;
 }
 
@@ -82,6 +84,9 @@ export class ScanCoordinator {
   private errors = 0;
   private finalizedCount = 0;
   private readonly markers: Marker[] = [];
+  // A crashed worker's task runs again and reports its markers again.
+  private readonly seenMarkers = new Set<string>();
+  private readonly notableFiles = new NotableFileList();
 
   constructor(private readonly options: CoordinatorOptions) {}
 
@@ -142,6 +147,9 @@ export class ScanCoordinator {
   private onBatch(event: Extract<WorkerEvent, { type: 'batch' }>): void {
     for (const open of event.batch.dirOpens) this.onDirOpen(open);
     for (const marker of event.batch.markers) {
+      const key = `${marker.kind}:${marker.path}`;
+      if (this.seenMarkers.has(key)) continue;
+      this.seenMarkers.add(key);
       this.markers.push(marker);
       this.options.onMarker?.(marker);
     }
@@ -177,6 +185,8 @@ export class ScanCoordinator {
       accumulator.newestMtimeMs = this.isMtimeTrackedPath(open.path) ? open.newestMtimeMs : 0;
       accumulator.partial = open.partial;
       accumulator.childDirs = open.childDirs;
+      // Here, a folder reported again after a crash does not count twice.
+      for (const file of open.notableFiles ?? []) this.notableFiles.add(file);
       let pending = 0;
       for (const child of open.childDirs) {
         if (!accumulator.finalizedChildren.has(child)) pending += 1;
@@ -362,6 +372,7 @@ export class ScanCoordinator {
         bytesSeen: this.bytesSeen,
         errors: this.errors,
         markers: [...this.markers],
+        notableFiles: this.notableFiles.toArray(),
         aborted: this.aborted,
       });
     });

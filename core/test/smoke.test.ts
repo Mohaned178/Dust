@@ -26,7 +26,7 @@ describe('core public API', () => {
     expect(typeof core.defaultRuleEnv).toBe('function');
     expect(typeof core.classifyDisplayGrade).toBe('function');
     expect(typeof core.recycleBinRule).toBe('function');
-    expect(typeof core.cacheRegistryRules).toBe('function');
+    expect(typeof core.detectRemovable).toBe('function');
     expect(typeof core.defaultEmptyRecycleBin).toBe('function');
   });
 
@@ -47,7 +47,7 @@ describe('core public API', () => {
     expect(typeof core.listFixedVolumes).toBe('function');
     expect(typeof core.SnapshotCorruptError).toBe('function');
     expect(core.SNAPSHOT_SCHEMA_VERSION).toBe(2);
-    expect(core.RULES_VERSION).toBe('2');
+    expect(core.RULES_VERSION).toBe('4');
     expect(typeof core.parseSnapshot).toBe('function');
   });
 

@@ -18,12 +18,12 @@ every day, in the same class as Microsoft PC Manager. Developer cleanup stays as
 
 **Decisions made with the owner (2026-10-09):**
 
-| Topic | Decision |
-|---|---|
-| Audience | Everyone, plus a dedicated Developer section. `PRODUCT.md` is updated to match (phase 11). |
-| Look | Light, Windows 11 / Fluent feel. Accent is **Windows blue `#0F6CBD`** on an off-white `#F7F9FC` canvas. This replaces petrol blue. |
-| Dark mode | Not now. Every color is a CSS token, so dark mode can be added later by changing tokens only. |
-| Strategy | Build a **new renderer in `app/renderer-next/`** against the same `window.dust` API, one screen at a time. Switch the build over at parity, then delete `app/renderer/`. The app stays runnable throughout. |
+| Topic     | Decision                                                                                                                                                                                                    |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Audience  | Everyone, plus a dedicated Developer section. `PRODUCT.md` is updated to match (phase 11).                                                                                                                  |
+| Look      | Light, Windows 11 / Fluent feel. Accent is **Windows blue `#0F6CBD`** on an off-white `#F7F9FC` canvas. This replaces petrol blue.                                                                          |
+| Dark mode | Not now. Every color is a CSS token, so dark mode can be added later by changing tokens only.                                                                                                               |
+| Strategy  | Build a **new renderer in `app/renderer-next/`** against the same `window.dust` API, one screen at a time. Switch the build over at parity, then delete `app/renderer/`. The app stays runnable throughout. |
 
 **Outcome:**
 
@@ -91,7 +91,7 @@ _Research-backed. Sources: section 9._
 4. **Never surprise.** No automatic cleaning, no background deletion, no one-click-and-done.
    - The confirm button states what will happen: "Delete 4.2 GB".
    - Afterwards, a summary says exactly what was freed and what failed.
-5. **No scareware patterns.** Microsoft Defender classes cleaners as *unwanted software* when they report errors "in an
+5. **No scareware patterns.** Microsoft Defender classes cleaners as _unwanted software_ when they report errors "in an
    exaggerated or alarming manner", push the user to act within a time limit, or make "misleading or inaccurate claims
    about files, registry entries". Dust must never come close to that line:
    - No red alarm banners or "Your PC is at risk".
@@ -114,6 +114,7 @@ _Research-backed. Sources: section 9._
    - Where logs are kept.
 
    Verify each claim in the code before shipping it.
+
 8. **Look native.** Use Windows 11 typography (Segoe UI Variable), a Fluent-style spacing and radius scale, and a
    light title bar that matches the app. A familiar look is itself a trust signal.
 
@@ -126,25 +127,25 @@ maps them to utilities. Contrast was checked with a WCAG calculator on 2026-10-0
 
 ### 2.1 Color (light)
 
-| Token | Value | Use | Contrast |
-|---|---|---|---|
-| `--canvas` | `#F7F9FC` | Window and page ground | |
-| `--surface` | `#FFFFFF` | Cards, dialogs, lists | |
-| `--surface-hover` | `#F3F6FA` | Row and button hover | |
-| `--surface-pressed` | `#EAEFF5` | Pressed and selected-neutral | |
-| `--border` | `#E3E8EF` | 1px hairlines | |
-| `--border-strong` | `#CDD5DF` | Input borders, outline-button hover | |
-| `--ink` | `#1B1B1F` | Primary text | 16.3:1 on canvas |
-| `--ink-2` | `#5C6370` | Secondary text | 5.7:1 on canvas, 6.0:1 on white |
-| `--ink-3` | `#8A8F98` | Icons and disabled only, **never body text** | 3.25:1 |
-| `--accent` | `#0F6CBD` | Primary buttons, links, selection, focus, usage fill | 5.4:1 white-on-accent |
-| `--accent-hover` / `--accent-pressed` | `#115EA3` / `#0F548C` | Primary button states | |
-| `--accent-soft` / `--accent-border` | `#EBF3FC` / `#B4D6FA` | Selected nav item, selected chip, info notice | 5.95:1 for `#115EA3` on soft |
-| `--safe` / `--safe-soft` | `#0E700E` / `#F1FAF1` | "Safe" pill (text plus dot) | 5.9:1 |
-| `--review` / `--review-soft` | `#8A5A00` / `#FFF9F0` | "Review" pill | 5.7:1 |
-| `--danger` / `--danger-soft` | `#B10E1C` / `#FDF3F4` | "Protected" pill, error text | 6.5:1 |
-| `--danger-fill` | `#C42B1C` | Destructive confirm button fill only | 5.7:1 white-on-fill |
-| `--chart-1…5` | Five calm hues, with blue first | Category segments in the storage bar | Validate with the `dataviz` skill palette check |
+| Token                                 | Value                           | Use                                                  | Contrast                                        |
+| ------------------------------------- | ------------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
+| `--canvas`                            | `#F7F9FC`                       | Window and page ground                               |                                                 |
+| `--surface`                           | `#FFFFFF`                       | Cards, dialogs, lists                                |                                                 |
+| `--surface-hover`                     | `#F3F6FA`                       | Row and button hover                                 |                                                 |
+| `--surface-pressed`                   | `#EAEFF5`                       | Pressed and selected-neutral                         |                                                 |
+| `--border`                            | `#E3E8EF`                       | 1px hairlines                                        |                                                 |
+| `--border-strong`                     | `#CDD5DF`                       | Input borders, outline-button hover                  |                                                 |
+| `--ink`                               | `#1B1B1F`                       | Primary text                                         | 16.3:1 on canvas                                |
+| `--ink-2`                             | `#5C6370`                       | Secondary text                                       | 5.7:1 on canvas, 6.0:1 on white                 |
+| `--ink-3`                             | `#8A8F98`                       | Icons and disabled only, **never body text**         | 3.25:1                                          |
+| `--accent`                            | `#0F6CBD`                       | Primary buttons, links, selection, focus, usage fill | 5.4:1 white-on-accent                           |
+| `--accent-hover` / `--accent-pressed` | `#115EA3` / `#0F548C`           | Primary button states                                |                                                 |
+| `--accent-soft` / `--accent-border`   | `#EBF3FC` / `#B4D6FA`           | Selected nav item, selected chip, info notice        | 5.95:1 for `#115EA3` on soft                    |
+| `--safe` / `--safe-soft`              | `#0E700E` / `#F1FAF1`           | "Safe" pill (text plus dot)                          | 5.9:1                                           |
+| `--review` / `--review-soft`          | `#8A5A00` / `#FFF9F0`           | "Review" pill                                        | 5.7:1                                           |
+| `--danger` / `--danger-soft`          | `#B10E1C` / `#FDF3F4`           | "Protected" pill, error text                         | 6.5:1                                           |
+| `--danger-fill`                       | `#C42B1C`                       | Destructive confirm button fill only                 | 5.7:1 white-on-fill                             |
+| `--chart-1…5`                         | Five calm hues, with blue first | Category segments in the storage bar                 | Validate with the `dataviz` skill palette check |
 
 **Rules:**
 
@@ -161,13 +162,13 @@ maps them to utilities. Contrast was checked with a WCAG calculator on 2026-10-0
   users than monospace.
 - **Type ramp** (Fluent 2):
 
-  | Style | Size / line height | Weight |
-  |---|---|---|
-  | caption | 12/16 | regular |
-  | body | 14/20 | regular, or 600 for strong |
-  | subtitle | 20/28 | 600 |
-  | title | 28/36 | 600 |
-  | hero figure | 40/52 | 600, tabular |
+  | Style       | Size / line height | Weight                     |
+  | ----------- | ------------------ | -------------------------- |
+  | caption     | 12/16              | regular                    |
+  | body        | 14/20              | regular, or 600 for strong |
+  | subtitle    | 20/28              | 600                        |
+  | title       | 28/36              | 600                        |
+  | hero figure | 40/52              | 600, tabular               |
 
   Nothing below 12px.
 
@@ -183,13 +184,14 @@ maps them to utilities. Contrast was checked with a WCAG calculator on 2026-10-0
   - Full: pills only.
 - **Elevation** (static only, never animated):
 
-  | Level | Treatment | Use |
-  |---|---|---|
-  | `--shadow-card` | `0 1px 2px rgba(0,0,0,.05)` plus border | Cards |
-  | `--shadow-flyout` | `0 8px 16px rgba(0,0,0,.12)` | Menus, tooltips |
-  | `--shadow-dialog` | `0 24px 48px rgba(0,0,0,.16), 0 2px 8px rgba(0,0,0,.08)` | Dialogs |
+  | Level             | Treatment                                                | Use             |
+  | ----------------- | -------------------------------------------------------- | --------------- |
+  | `--shadow-card`   | `0 1px 2px rgba(0,0,0,.05)` plus border                  | Cards           |
+  | `--shadow-flyout` | `0 8px 16px rgba(0,0,0,.12)`                             | Menus, tooltips |
+  | `--shadow-dialog` | `0 24px 48px rgba(0,0,0,.16), 0 2px 8px rgba(0,0,0,.08)` | Dialogs         |
 
   Dialog backdrop: `rgba(0,0,0,.3)` with **no blur**.
+
 - **Motion** (Fluent 2 tokens):
   - Durations: `--dur-faster` 100ms for hover and press; `--dur-fast` 150ms to open a disclosure or toast;
     `--dur-normal` 200ms for dialog entrance; `--dur-slow` 300ms maximum. Exits use one step shorter than entrances.
@@ -218,28 +220,28 @@ maps them to utilities. Contrast was checked with a WCAG calculator on 2026-10-0
 - **Do not use Fluent UI v9 components.** About 62 dependencies and a runtime CSS-in-JS engine are too heavy for this
   app.
 
-| Component | Notes |
-|---|---|
-| `Button` | Variants: primary, secondary (outline), subtle (ghost), danger. Sizes: md (32px), lg (40px). Has a `loading` state, keeps its width, and can carry an icon. |
-| `IconButton` | 32px square. Requires `label`, which sets both `aria-label` and the tooltip. |
-| `Card`, `CardHeader`, `Section` | 8px radius, border, card shadow. |
-| `PageHeader` | Title, an optional one-line subtitle, and actions on the right. |
-| `Checkbox` | Supports a tri-state (indeterminate) value. |
-| `Switch`, `Tabs`, `SegmentedControl` | For filters such as All / Enabled / Disabled. |
-| `SearchBox` | 300ms debounce built in. Clear button. `Ctrl+F` focuses it. |
-| `ProgressBar` | Determinate or indeterminate. Uses `transform: scaleX`. Has `role=progressbar` and `aria-valuetext`. |
-| `UsageBar` | Stacked segments with a legend. Each segment can be a button. |
-| `Ring` | SVG ring for drive usage and CPU/memory. No transition while a value is streaming. |
-| `GradePill`, `Badge`, `Tag` | |
-| `Notice` | Variants: info and warning. One line plus an optional action. |
-| `Toast` + `useToast` | `aria-live="polite"`. Auto-dismisses after 5 s and pauses on hover. Can carry an Undo action. |
-| `Dialog` + `ConfirmDialog` | Focus trap, Escape to close, focus returns to the trigger. The confirm button's text states the action. |
-| `EmptyState`, `ErrorState` | Error state includes a Retry button. |
-| `Skeleton` | Static blocks. Opacity pulse only. Shows only after 150 ms, so instant loads never flash. |
-| `VirtualList` | Thin wrapper over `@tanstack/react-virtual`. Fixed row height by default. Takes `getKey`. Rows render through a memoized row component. |
-| `Stat` | Label plus tabular figure. |
-| `Kbd` | |
-| `FileSize`, `RelativeTime` | Formatting components. Reuse `renderer/src/format.ts` logic by copying it into `renderer-next/src/lib/format.ts`. |
+| Component                            | Notes                                                                                                                                                       |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Button`                             | Variants: primary, secondary (outline), subtle (ghost), danger. Sizes: md (32px), lg (40px). Has a `loading` state, keeps its width, and can carry an icon. |
+| `IconButton`                         | 32px square. Requires `label`, which sets both `aria-label` and the tooltip.                                                                                |
+| `Card`, `CardHeader`, `Section`      | 8px radius, border, card shadow.                                                                                                                            |
+| `PageHeader`                         | Title, an optional one-line subtitle, and actions on the right.                                                                                             |
+| `Checkbox`                           | Supports a tri-state (indeterminate) value.                                                                                                                 |
+| `Switch`, `Tabs`, `SegmentedControl` | For filters such as All / Enabled / Disabled.                                                                                                               |
+| `SearchBox`                          | 300ms debounce built in. Clear button. `Ctrl+F` focuses it.                                                                                                 |
+| `ProgressBar`                        | Determinate or indeterminate. Uses `transform: scaleX`. Has `role=progressbar` and `aria-valuetext`.                                                        |
+| `UsageBar`                           | Stacked segments with a legend. Each segment can be a button.                                                                                               |
+| `Ring`                               | SVG ring for drive usage and CPU/memory. No transition while a value is streaming.                                                                          |
+| `GradePill`, `Badge`, `Tag`          |                                                                                                                                                             |
+| `Notice`                             | Variants: info and warning. One line plus an optional action.                                                                                               |
+| `Toast` + `useToast`                 | `aria-live="polite"`. Auto-dismisses after 5 s and pauses on hover. Can carry an Undo action.                                                               |
+| `Dialog` + `ConfirmDialog`           | Focus trap, Escape to close, focus returns to the trigger. The confirm button's text states the action.                                                     |
+| `EmptyState`, `ErrorState`           | Error state includes a Retry button.                                                                                                                        |
+| `Skeleton`                           | Static blocks. Opacity pulse only. Shows only after 150 ms, so instant loads never flash.                                                                   |
+| `VirtualList`                        | Thin wrapper over `@tanstack/react-virtual`. Fixed row height by default. Takes `getKey`. Rows render through a memoized row component.                     |
+| `Stat`                               | Label plus tabular figure.                                                                                                                                  |
+| `Kbd`                                |                                                                                                                                                             |
+| `FileSize`, `RelativeTime`           | Formatting components. Reuse `renderer/src/format.ts` logic by copying it into `renderer-next/src/lib/format.ts`.                                           |
 
 A dev-only **Gallery** page (`#gallery`, excluded from production builds) shows every component in every state. It
 is the visual review surface for phase 1.
@@ -270,7 +272,6 @@ is the visual review surface for phase 1.
 │ ▦ Apps       │       (max-width 1040px, centered)          │
 │ ⏻ Startup    │                                             │
 │ ♥ PC Health  │                                             │
-│ </> Developer│                                             │
 │              │                                             │
 │ ⚙ Settings   │                                             │
 └──────────────┴─────────────────────────────────────────────┘
@@ -315,52 +316,64 @@ Good afternoon                                         (no score, no alarms)
 
 ### 3.2 Scan (inside Clean up)
 
-- One card with:
-  - A determinate ring or bar when the total is known.
-  - "Scanning C:\ — 645,475 files".
-  - The current path in mono, on one line, truncated in the middle.
-  - Elapsed time.
-  - "Found so far" category figures.
-  - A [Cancel] button.
-- Progress arrives from the event bridge (phase 2), coalesced to at most 10 renders per second.
-- Elapsed time ticks from a local 1 s timer, not from events.
-- **On finish:** go straight to the results.
-- **On cancel:** show the partial results with a notice: "Scan cancelled. Showing what was found."
+Redesigned December 2026 (`pages/cleanup/ScanView.tsx`). Everything on it is measured; no step is made longer or
+animated to look busy.
+
+- **The drive.** A bar as wide as the used space fills as it is read, one colour for each folder every Windows drive has
+  (Windows, Program Files, Program Files (x86), ProgramData, Users) and grey for the rest. The folders keep their place
+  and colour, so nothing jumps. As administrator Dust reads the NTFS file table, which knows the folders only at the end;
+  until then the bar has one colour.
+- **Three steps** with their own figures: read the drive (files, folders), identify what can go (items, size), prepare
+  the results.
+- **Found so far.** Items appear by program and kind the moment they are recognised, in the words the results use.
+- Elapsed time ticks from a local 1 s timer. Events are coalesced to at most 10 renders per second.
+- **On finish:** straight to the results. **On cancel:** the partial results with "Scan cancelled. Showing what was found."
 - **Busy lock:** a dialog says "A scan is already running." with [Cancel it and scan] and [Wait].
 
 ### 3.3 Clean up (results)
 
-Category-first, as in workstream 2 of `docs/ENHANCEMENT-PLAN.md`. Its tests and design move here.
+A list with a details pane, the Windows pattern for windows wider than 640 px. The page fills the window
+(`data-fill`), and only the list and the pane scroll.
 
 ```
-Clean up                                              [Scan again]
-C:\ · checked 5 minutes ago                       (one-line notice row if stale/depth-limited/cancelled)
-┌──────────────────────────────────────────────────────────────┐
-│ [x] (icon) Temporary files   Left behind by Windows and apps  4.1 GB ›│
-│ [x] (icon) Browser caches    Chrome, Edge, Firefox            3.0 GB ›│
-│ [x] (icon) Recycle Bin       23 items                         1.1 GB ›│
-├ Take a look first (not selected) ────────────────────────────┤
-│ [ ] (icon) Old downloads …                                    2.0 GB ›│
-└──────────────────────────────────────────────────────────────┘
- Developer caches 5.2 GB ›   Explore disk ›
-──────────────── sticky footer ─────────────────
- 3 categories · 8.2 GB selected                 [ Review and clean ]
+Clean up                                   [ Search      ] [Scan again]
+C:\ · checked 5 minutes ago
+[All 3.7 GB] [Temporary files 1.0 GB] [Recycle Bin 829 B] [Caches 2.4 GB] ...
+┌ Name ───────────────────────── Changed ── Size ┬──────────────────────┐
+│ Ready to clean                          753 MB │ (icon) Web cache   x │
+│ [x] (icon) Mozilla Firefox  Dec 23      481 MB │ Mozilla Firefox 162  │
+│ [x] (icon) NVIDIA > 2 items Dec 23       53 MB │ 481 MB        • Safe │
+│ Take a look first                       3.0 GB │ Contents             │
+│ [ ] (icon) VS Code > 5 items             1.3 GB│ How Dust can tell    │
+│                                                │ After cleaning       │
+└────────────────────────────────────────────────┴──────────────────────┘
+ 15 items · 753 MB selected    Developer projects ›  Explore disk ›  [ Review and clean ]
 ```
 
-- **Category row:** icon, name, one-line description, item count, size, and a tri-state checkbox.
-  - Selecting the chevron expands the row **in place** into a virtualized list of its items: path, size, grade pill,
-    a "why" line, Keep, and Open in Explorer.
-  - Recovery details load lazily with `previewClean({scope:'row'})`, as today.
-- **Category descriptions and icons:** a new `renderer-next/src/lib/categories.ts`, keyed by category id from
-  `ResultsCategoriesState`. Check the ids in `app/src/shared/categories.ts` with Haiku.
-- **Footer:** the primary button opens the **Clean dialog**. It shows the plan from `previewClean`:
-  - The total.
-  - Each category's recovery note.
-  - The acknowledgement checkbox, only when review or unrecoverable items are in the plan.
-  - A confirm button with the size: "Delete 8.2 GB".
+- **Grouped by program** (`core/src/inspect/owner.ts`), with the program's own icon. One item of a program is one row.
+  Dust matches paths with the installed programs; it has no list of supported apps.
+- **Sorting** by name, change or size. Up and Down move through the rows and show each item in the pane.
+- **Nothing open:** the pane shows the drive with the selection, and the largest items.
 
-  Then: progress ("Deleted 120 of 340 items · 3.1 GB freed") → a summary with a before/after drive bar and any
-  failures in plain words. "Relaunch as administrator" appears when an item needs it.
+**Details** (`ItemDetails.tsx`) reads the item from the disk when it is opened (`inspectItem`, only for items Dust
+offered). Rules for its text:
+
+- **Contents** and **How Dust can tell** hold measured facts only: counts, dates, the format and its version, what the
+  first bytes of the files say they are, the program and code of a crash, the old place of deleted files, and every check
+  with its result. A check that raises a doubt is shown as one.
+- The descriptions in `lib/explain.ts` are one sentence for what it is and one for what follows. They never repeat a
+  figure and never call a review item safe.
+- Dust does not read which addresses a browser cache holds.
+
+**Review and clean** (`CleanDialog.tsx` and `Clean{Plan,Progress,Summary}.tsx`) is one window with three moments:
+
+- **Plan:** the amount, free space now, after cleaning and after the undo period; then what is **deleted right away**, what
+  is **kept for undo**, and what **needs an administrator**, by program. The acknowledgement sits beside the button it
+  unlocks, and the button names the size.
+- **Deleting:** how much of the plan is dealt with, the current item and file, the state of every program, files deleted
+  and time. **Stop** ends it before the next file. The taskbar button shows the same progress.
+- **Finished** or **stopped:** what was freed, the drive read again, Undo, and what stayed with the names of files in use.
+
 - **Explore disk** opens a sub-view with two tabs:
   - **Folders:** a virtualized lazy tree. See 4.3 for the IPC.
   - **Map:** a treemap of the current folder, using `d3-hierarchy` squarify with at most 40 tiles.
@@ -405,6 +418,8 @@ C:\ · checked 5 minutes ago                       (one-line notice row if stale
 
 ### 3.7 Developer
 
+- Not in the sidebar. It opens from the Home tile and from "Developer projects" in Clean up, which stays marked in the
+  sidebar, and the **Clean up** back button leaves it.
 - Port today's Dev Cleanup:
   - Groups: Not used for 6+ months, Occasional, Active, Orphaned, Kept. Labels are plain words; the recency is shown as
     text ("Not touched for 7 months").
@@ -487,30 +502,30 @@ until phase 11.
 
 ### 4.4 Performance budgets ("Done when" for every phase)
 
-| Metric | Budget | How to measure |
-|---|---|---|
-| Window shown to first content | < 500 ms | `performance.mark` in `main.tsx` and at the first Home paint, logged to `perf.log` through the existing instrument |
-| Page switch, already visited | < 50 ms | React `<Profiler>` (dev) |
-| Page switch, first visit | < 200 ms to skeleton or data | as above |
-| Scroll in Apps, Explore tree, item lists | 60 fps, no long tasks > 50 ms | DevTools Performance |
-| Typing in any search box | no dropped keystrokes; results < 150 ms after debounce | |
-| Renderer heap after a full C:\ scan, results open | < 80 MB (today 228 MB) | DevTools Memory |
-| Initial JS (entry chunk) | < 250 KB minified | `vite build` report |
+| Metric                                            | Budget                                                 | How to measure                                                                                                     |
+| ------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Window shown to first content                     | < 500 ms                                               | `performance.mark` in `main.tsx` and at the first Home paint, logged to `perf.log` through the existing instrument |
+| Page switch, already visited                      | < 50 ms                                                | React `<Profiler>` (dev)                                                                                           |
+| Page switch, first visit                          | < 200 ms to skeleton or data                           | as above                                                                                                           |
+| Scroll in Apps, Explore tree, item lists          | 60 fps, no long tasks > 50 ms                          | DevTools Performance                                                                                               |
+| Typing in any search box                          | no dropped keystrokes; results < 150 ms after debounce |                                                                                                                    |
+| Renderer heap after a full C:\ scan, results open | < 80 MB (today 228 MB)                                 | DevTools Memory                                                                                                    |
+| Initial JS (entry chunk)                          | < 250 KB minified                                      | `vite build` report                                                                                                |
 
 **Measured on 2026-10-09 (phase 11),** in the packaged app (`release/win-unpacked/Dust.exe`, the same files the
 installer installs), on a machine with 660k files on C:\, 83 apps and 259 projects. The window has to be in front for
 Chromium to draw frames, so the script brings it forward first.
 
-| Metric | Budget | Measured | Met |
-|---|---|---|---|
-| Window shown to first content | < 500 ms | Home content 411 ms after navigation start (second run; 549 ms on a cold first launch) | yes (first launch after a build was slower) |
-| Page switch, already visited | < 50 ms | 6.6 to 15.7 ms (all seven pages) | yes |
-| Page switch, first visit | < 200 ms | 1.6 to 11.9 ms to the second frame | yes |
-| Scroll, Explore list of about 28,000 rows | 60 fps, no long task over 50 ms | 307 frames in 4 s, median 14.9 ms, p99 30 ms, one frame over 33 ms, none over 50 ms, no long task | yes |
-| Scroll, other lists | same | Apps and Developer lists drew and scrolled in earlier phases with no long task; not re-measured here | yes (earlier) |
-| Typing in a search box | no dropped keystrokes; results < 150 ms after the debounce | six keys 40 ms apart: results 300 ms after the last key (the debounce is 300 ms, so about 0 ms of work), no long task | yes |
-| Renderer JS heap after a full scan, results open | < 80 MB (was 228 MB) | 5.8 MB after a full scan of C:\ (25 s); 20 MB with 28,000 Explore rows loaded | yes |
-| Initial JS (entry chunk) | < 250 KB | 249.13 kB (`index-*.js` named by `index.html`); CSS 29.3 kB | yes, with 0.9 kB to spare |
+| Metric                                           | Budget                                                     | Measured                                                                                                              | Met                                         |
+| ------------------------------------------------ | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| Window shown to first content                    | < 500 ms                                                   | Home content 411 ms after navigation start (second run; 549 ms on a cold first launch)                                | yes (first launch after a build was slower) |
+| Page switch, already visited                     | < 50 ms                                                    | 6.6 to 15.7 ms (all seven pages)                                                                                      | yes                                         |
+| Page switch, first visit                         | < 200 ms                                                   | 1.6 to 11.9 ms to the second frame                                                                                    | yes                                         |
+| Scroll, Explore list of about 28,000 rows        | 60 fps, no long task over 50 ms                            | 307 frames in 4 s, median 14.9 ms, p99 30 ms, one frame over 33 ms, none over 50 ms, no long task                     | yes                                         |
+| Scroll, other lists                              | same                                                       | Apps and Developer lists drew and scrolled in earlier phases with no long task; not re-measured here                  | yes (earlier)                               |
+| Typing in a search box                           | no dropped keystrokes; results < 150 ms after the debounce | six keys 40 ms apart: results 300 ms after the last key (the debounce is 300 ms, so about 0 ms of work), no long task | yes                                         |
+| Renderer JS heap after a full scan, results open | < 80 MB (was 228 MB)                                       | 5.8 MB after a full scan of C:\ (25 s); 20 MB with 28,000 Explore rows loaded                                         | yes                                         |
+| Initial JS (entry chunk)                         | < 250 KB                                                   | 249.13 kB (`index-*.js` named by `index.html`); CSS 29.3 kB                                                           | yes, with 0.9 kB to spare                   |
 
 Notes: the heap figure is the JS heap from DevTools (`Runtime.getHeapUsage` after a garbage collection), the measure
 the budget names. For the whole app the Task Manager shows about 380 MB private for the GPU process and about 85 to
@@ -543,6 +558,7 @@ the budget names. For the whole app the Task Manager shows about 380 MB private 
 
   Pin exact versions. Keep the existing `@tanstack/react-virtual`. Drop `@tanstack/react-table` in phase 11 if
   nothing uses it.
+
 - **Window changes** in `app/src/main/index.ts:79-83`: the title bar overlay, `backgroundColor`, and `minWidth: 960`.
   Apply them only when the next renderer is active until phase 11.
 
@@ -1155,16 +1171,16 @@ The UI leaves slots for them where noted.
   `app/package.json`.
 - **Logic to port (not copy wholesale):**
 
-  | Old file | What to port |
-  |---|---|
-  | `renderer/src/App.tsx:61-109` | Event replay and launch hints |
-  | `renderer/src/page-cache.ts` | Stale-while-revalidate cache |
-  | `renderer/src/format.ts` | Formatting |
-  | `renderer/src/clean.ts` | Clean flow |
-  | `renderer/src/components/CleanFlow.tsx` and `CleanPlan.tsx` | Flow states and acknowledgement rules |
-  | `renderer/src/components/UninstallWizard.tsx` and `UninstallFlow.tsx` | Wizard steps and elevated resume |
-  | `renderer/src/pages/StartupView.tsx` | Toggle result handling |
-  | `renderer/src/components/SpaceMap.tsx` | Squarify logic |
+  | Old file                                                              | What to port                          |
+  | --------------------------------------------------------------------- | ------------------------------------- |
+  | `renderer/src/App.tsx:61-109`                                         | Event replay and launch hints         |
+  | `renderer/src/page-cache.ts`                                          | Stale-while-revalidate cache          |
+  | `renderer/src/format.ts`                                              | Formatting                            |
+  | `renderer/src/clean.ts`                                               | Clean flow                            |
+  | `renderer/src/components/CleanFlow.tsx` and `CleanPlan.tsx`           | Flow states and acknowledgement rules |
+  | `renderer/src/components/UninstallWizard.tsx` and `UninstallFlow.tsx` | Wizard steps and elevated resume      |
+  | `renderer/src/pages/StartupView.tsx`                                  | Toggle result handling                |
+  | `renderer/src/components/SpaceMap.tsx`                                | Squarify logic                        |
 
 - **Test fakes:** `app/test/renderer/fakes.ts` (`makeApi`, `makeScanBus`, builders) and
   `app/test/renderer/virtual-mock.ts`.
@@ -1222,36 +1238,36 @@ search summary. Some Microsoft PC Manager pages could not be fetched, so the not
 
 **Fluent and Windows 11** [P]:
 
-| Topic | Values | Source |
-|---|---|---|
-| Typography | Segoe UI Variable. Ramp 12/16, 14/20, 18/24, 20/28, 28/36, 40/52, 68/92. Sentence case. Minimum 12px regular. | learn.microsoft.com/windows/apps/design/signature-experiences/typography |
-| Geometry | 4px controls, 8px overlays and dialogs, 0px when maximized | …/signature-experiences/geometry |
-| Spacing | 4px base | fluent2.microsoft.design/layout |
-| Motion | 50–500ms durations and the easing curves in §2.3 | github.com/microsoft/fluentui `packages/tokens/src/global` |
-| Mica | `win.setBackgroundMaterial('mica')` on Windows 11 22H2+, a BrowserWindow method. Not used: the canvas is a solid token, which keeps it predictable and fast. | electronjs.org/docs/latest/api/browser-window |
-| Icons | `@fluentui/react-icons` with names like `Delete20Regular` | github.com/microsoft/fluentui-system-icons |
+| Topic      | Values                                                                                                                                                       | Source                                                                   |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
+| Typography | Segoe UI Variable. Ramp 12/16, 14/20, 18/24, 20/28, 28/36, 40/52, 68/92. Sentence case. Minimum 12px regular.                                                | learn.microsoft.com/windows/apps/design/signature-experiences/typography |
+| Geometry   | 4px controls, 8px overlays and dialogs, 0px when maximized                                                                                                   | …/signature-experiences/geometry                                         |
+| Spacing    | 4px base                                                                                                                                                     | fluent2.microsoft.design/layout                                          |
+| Motion     | 50–500ms durations and the easing curves in §2.3                                                                                                             | github.com/microsoft/fluentui `packages/tokens/src/global`               |
+| Mica       | `win.setBackgroundMaterial('mica')` on Windows 11 22H2+, a BrowserWindow method. Not used: the canvas is a solid token, which keeps it predictable and fast. | electronjs.org/docs/latest/api/browser-window                            |
+| Icons      | `@fluentui/react-icons` with names like `Delete20Regular`                                                                                                    | github.com/microsoft/fluentui-system-icons                               |
 
 **Performance** [P]:
 
-| Finding | Source |
-|---|---|
-| Electron performance checklist: lazy-load, never `sendSync`, profile first | electronjs.org/docs/latest/tutorial/performance |
-| `MessagePort` for high-rate streams, if ever needed | …/tutorial/message-ports |
-| Only `transform` and `opacity` are compositor-only | web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count |
-| Animated blur is expensive every frame | developer.chrome.com/blog/animated-blur |
-| `useDeferredValue` needs a `memo` child to help | react.dev/reference/react/useDeferredValue |
-| Store writes can't be transitions | react.dev/reference/react/useSyncExternalStore |
-| Zustand v5 is about 0.5 KB gzipped; use atomic selectors and `useShallow` | github.com/pmndrs/zustand |
+| Finding                                                                    | Source                                                                      |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Electron performance checklist: lazy-load, never `sendSync`, profile first | electronjs.org/docs/latest/tutorial/performance                             |
+| `MessagePort` for high-rate streams, if ever needed                        | …/tutorial/message-ports                                                    |
+| Only `transform` and `opacity` are compositor-only                         | web.dev/articles/stick-to-compositor-only-properties-and-manage-layer-count |
+| Animated blur is expensive every frame                                     | developer.chrome.com/blog/animated-blur                                     |
+| `useDeferredValue` needs a `memo` child to help                            | react.dev/reference/react/useDeferredValue                                  |
+| Store writes can't be transitions                                          | react.dev/reference/react/useSyncExternalStore                              |
+| Zustand v5 is about 0.5 KB gzipped; use atomic selectors and `useShallow`  | github.com/pmndrs/zustand                                                   |
 
 Bundle sizes (gzipped, from bundlephobia):
 
-| Package | Size |
-|---|---|
-| @tanstack/react-virtual 3.14 | 7.8 KB |
-| react-virtuoso | 19.3 KB |
-| d3-hierarchy | 5.65 KB |
-| recharts | 151 KB (rejected) |
-| @fluentui/react-components | 62 dependencies and a Griffel runtime (rejected) |
+| Package                      | Size                                             |
+| ---------------------------- | ------------------------------------------------ |
+| @tanstack/react-virtual 3.14 | 7.8 KB                                           |
+| react-virtuoso               | 19.3 KB                                          |
+| d3-hierarchy                 | 5.65 KB                                          |
+| recharts                     | 151 KB (rejected)                                |
+| @fluentui/react-components   | 62 dependencies and a Griffel runtime (rejected) |
 
 **Design skill** (`ui-ux-pro-max`): its rules are applied throughout:
 

@@ -22,8 +22,16 @@ export interface FolderRecord {
 }
 
 export interface Marker {
-  kind: 'package-json' | 'node-modules' | 'git-dir';
+  /** cachedir-tag: a file named CACHEDIR.TAG, which marks its folder as a cache. Its content is not checked. */
+  kind: 'package-json' | 'node-modules' | 'git-dir' | 'cachedir-tag';
   path: string;
+}
+
+/** A dump, log or temporary file of at least 1 MB, or any file of at least 100 MB. See src/scanner/notable-files.ts. */
+export interface NotableFile {
+  path: string;
+  size: number;
+  mtimeMs: number;
 }
 
 export interface ProgressUpdate {
@@ -32,4 +40,6 @@ export interface ProgressUpdate {
   currentPath: string;
   dirsCompleted: number;
   errors: number;
+  /** The largest folders directly in the root by what has been read of them. Only the native scanner knows. */
+  areas?: Array<{ name: string; bytes: number }>;
 }

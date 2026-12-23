@@ -17,6 +17,8 @@ export default defineConfig({
   build: {
     outDir: fileURLToPath(new URL('./dist/renderer', import.meta.url)),
     emptyOutDir: true,
+    // The bundled libraries are not shipped as packages, so their license texts are collected here.
+    license: { fileName: 'licenses.md' },
   },
   server: { port: 5173, strictPort: true },
 });

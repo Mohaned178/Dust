@@ -1,21 +1,30 @@
 import type { CategoryId } from '@dust/core';
 
-export const CATEGORY_ORDER: CategoryId[] = ['temp', 'recycle-bin', 'npm-cache', 'app-caches', 'npm-projects'];
+export const CATEGORY_ORDER: CategoryId[] = [
+  'temp',
+  'recycle-bin',
+  'app-caches',
+  'logs',
+  'large-files',
+  'npm-projects',
+];
 
 export const CATEGORY_LABELS: Record<CategoryId, string> = {
   temp: 'Temp',
   'recycle-bin': 'Recycle Bin',
-  'npm-cache': 'npm cache',
-  'app-caches': 'App caches',
+  'app-caches': 'Caches',
+  logs: 'Logs and crash files',
+  'large-files': 'Large files',
   'npm-projects': 'npm projects',
 };
 
 /** One-line plain-language explanation shown when a category card is engaged. */
 export const CATEGORY_DESCRIPTIONS: Record<CategoryId, string> = {
-  temp: 'User and system temporary files',
+  temp: 'Temporary files and leftover installers',
   'recycle-bin': 'Deleted files still taking up space',
-  'npm-cache': 'Downloaded packages npm can fetch again',
-  'app-caches': 'Caches apps rebuild on their next launch',
+  'app-caches': 'Data programs download or build again',
+  logs: 'Records of problems and crashes',
+  'large-files': 'Your own files of 100 MB or more',
   'npm-projects': 'node_modules in projects you no longer use',
 };
 
@@ -29,8 +38,16 @@ export const RECLAIMABLE_SCOPE_NOTE = 'All cleanup categories, including npm pro
 /** Results shows the safe contributor subset of the canonical total. */
 export const RESULTS_SCOPE_NOTE = 'Safe items by default; npm projects are included.';
 
+/**
+ * What the matches add up to as space that can be cleaned. Large files are the user's own: listed for their size, not
+ * because they are unnecessary, so they are never part of such a total.
+ */
+export function cleanableBytes(categories: ReadonlyArray<{ category: string; bytes: number }>): number {
+  return categories.reduce((sum, entry) => sum + (entry.category === 'large-files' ? 0 : entry.bytes), 0);
+}
+
 /** The categories Quick Clean covers — a subset that never includes npm projects. */
-export const QUICK_CLEAN_CATEGORY_IDS: CategoryId[] = ['temp', 'recycle-bin', 'npm-cache', 'app-caches'];
+export const QUICK_CLEAN_CATEGORY_IDS: CategoryId[] = ['temp', 'recycle-bin', 'app-caches', 'logs'];
 
 function labelList(ids: CategoryId[]): string {
   const labels = ids.map((id) => CATEGORY_LABELS[id]);

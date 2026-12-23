@@ -10,13 +10,12 @@ import type { BandId, ListItem } from '../../lib/developer';
 import { formatBytes, formatCount } from '../../lib/format';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useDevStore } from '../../stores/dev';
-import { useResultsStore } from '../../stores/results';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { CopyLine } from '../../ui/CopyLine';
 import { RelativeTime } from '../../ui/Display';
 import { EmptyState, ErrorState } from '../../ui/EmptyState';
-import { ChevronRightIcon, PackageIcon } from '../../ui/icons';
+import { BackIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
 import { PageHeader } from '../../ui/PageHeader';
 import { Skeleton } from '../../ui/Skeleton';
@@ -39,14 +38,11 @@ export function DeveloperPage() {
   const dialogs = useDialogs();
   const toast = useToast();
   const paramsRoot = useNavStore((state) => state.params.developer?.root ?? null);
-  const navigate = useNavStore((state) => state.navigate);
   const dashboard = useDashboardStore((state) => state.dashboard);
   const loadDashboard = useDashboardStore((state) => state.load);
   const cleanup = useDevStore((state) => state.cleanup);
   const loadDev = useDevStore((state) => state.load);
   const selected = useDevStore((state) => state.selected);
-  const categories = useResultsStore((state) => state.categories);
-  const loadCategories = useResultsStore((state) => state.loadCategories);
   const scan = useStartScan();
   const [collapsed, setCollapsed] = useState<ReadonlySet<BandId>>(new Set(['pinned']));
   const [problem, setProblem] = useState<string | null>(null);
@@ -65,8 +61,7 @@ export function DeveloperPage() {
   useEffect(() => {
     if (root === null) return;
     void loadDev(api, root);
-    void loadCategories(api, root);
-  }, [api, loadDev, loadCategories, root]);
+  }, [api, loadDev, root]);
 
   const state = cleanup.data;
   const groups = useMemo(() => (state === null ? [] : orderedGroups(state)), [state]);
@@ -245,11 +240,6 @@ export function DeveloperPage() {
       return false;
     });
 
-  const npmCache =
-    root === null
-      ? undefined
-      : categories[root.toLowerCase()]?.data?.categories.find((row) => row.category === 'npm-cache');
-
   const bands = groups.map((group): UsageSegment => ({
     id: group.id,
     label: BANDS[group.id].title,
@@ -374,30 +364,6 @@ export function DeveloperPage() {
           </Card>
         </section>
 
-        <section aria-label="Toolchain caches" className="flex flex-col gap-2">
-          <h2 className="text-subtitle">Toolchain caches</h2>
-          <Card className="flex items-center gap-3 px-4 py-3">
-            <PackageIcon className="size-6 shrink-0 text-ink-2" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-              <p className="text-body font-semibold">Package cache</p>
-              <p className="text-caption text-ink-2">
-                Downloaded packages that your package manager fetches again when needed.
-              </p>
-            </div>
-            <span className="text-body font-semibold tabular-nums">
-              {npmCache === undefined ? '—' : formatBytes(npmCache.bytes)}
-            </span>
-            <Button
-              variant="subtle"
-              disabled={npmCache === undefined || npmCache.bytes === 0}
-              onClick={() => navigate('cleanup', { view: 'results', root, category: 'npm-cache' })}
-            >
-              Review in Clean up
-              <ChevronRightIcon className="size-4" aria-hidden="true" />
-            </Button>
-          </Card>
-        </section>
-
         {state.recentlyCleaned.length > 0 ? (
           <Card className="overflow-hidden">
             <details>
@@ -443,6 +409,14 @@ export function DeveloperPage() {
           ) : (
             'Reclaim space from project dependencies you no longer use.'
           )
+        }
+        actions={
+          <Button
+            icon={<BackIcon className="size-4" aria-hidden="true" />}
+            onClick={() => useNavStore.getState().navigate('cleanup')}
+          >
+            Clean up
+          </Button>
         }
       />
       {body}

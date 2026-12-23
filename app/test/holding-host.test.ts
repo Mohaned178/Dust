@@ -138,7 +138,7 @@ describe('holding IPC', () => {
 
   const off = () => () => {};
   const host = { onEvent: off, onUninstallEvent: off, onStartupEvent: off } as unknown as EngineHost;
-  const shell = { revealPath: async () => {}, relaunchElevated: async () => {} };
+  const shell = { revealPath: async () => {}, relaunchElevated: async () => 'started' as const };
 
   it('passes valid arguments through and refuses the rest', async () => {
     const calls: unknown[][] = [];
@@ -153,7 +153,7 @@ describe('holding IPC', () => {
       maintain: async () => {},
     };
     const registrar = new Registrar();
-    registerIpcHandlers(registrar, host, { send: () => {} }, shell, undefined, undefined, null, holding);
+    registerIpcHandlers(registrar, host, { send: () => {} }, shell, undefined, null, holding);
 
     expect(registrar.invoke(IPC.holdingUndo, 's1')).toMatchObject({ ok: true, restored: 1 });
     expect(registrar.invoke(IPC.holdingUndo, 42)).toEqual({ ok: false, restored: 0, conflicts: [], failed: 0 });

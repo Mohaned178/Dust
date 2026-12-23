@@ -133,6 +133,7 @@ export function keptReasonText(reason: string): string {
 }
 
 const BLOCK_REASONS: Record<string, string> = {
+  declined: 'Windows asked for administrator approval, and it was not given. Nothing was changed.',
   'missing-exe': 'The uninstaller file is missing. You can still remove the leftovers.',
   'url-protocol': 'This app uninstalls through a website, which Dust cannot wait for.',
   malformed: 'The uninstaller command was not recognized. You can still remove the leftovers.',

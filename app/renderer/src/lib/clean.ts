@@ -1,6 +1,4 @@
-import type { CategoryId } from '@dust/core';
-import { CATEGORY_ORDER } from '../../../src/shared/categories';
-import type { CleanItemPreview, CleanItemResult } from '../../../src/shared/ipc';
+import type { CleanItemPreview, CleanItemReason, CleanItemResult, CleanProgressPayload } from '../../../src/shared/ipc';
 
 export function newCleanId(): string {
   return `clean-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -37,11 +35,37 @@ export function needsAcknowledgement(items: ReadonlyArray<CleanItemPreview>): bo
   return items.some((item) => item.grade === 'review' || item.action === 'empty-recycle-bin');
 }
 
-/** Review-grade folders are moved to the holding area (undoable) instead of deleted. */
-export function heldPreviewBytes(items: ReadonlyArray<CleanItemPreview>): number {
-  return items
-    .filter((item) => item.grade === 'review' && item.action === 'delete-path')
-    .reduce((sum, item) => sum + item.bytes, 0);
+/** Review-grade folders are moved to the holding area (undoable) instead of deleted; an administrator's are not. */
+export function isHeld(item: CleanItemPreview): boolean {
+  return item.grade === 'review' && item.action === 'delete-path' && !item.adminRequired;
+}
+
+/**
+ * How much of the plan is dealt with, in bytes. Finished items count in full, also when they were moved aside for undo
+ * or some of their files stayed; the current one counts by what is deleted of it.
+ */
+export function cleanedBytes(
+  items: ReadonlyArray<CleanItemPreview>,
+  done: ReadonlyArray<CleanItemResult>,
+  progress: CleanProgressPayload | null,
+): number {
+  const finished = done.reduce((sum, item) => sum + item.plannedBytes, 0);
+  const current = items.find((item) => item.path === progress?.itemPath);
+  const running = current !== undefined && !done.some((item) => item.path === current.path);
+  const before = done.reduce((sum, item) => sum + item.deletedBytes, 0);
+  const partial = running ? Math.min(Math.max((progress?.bytes ?? 0) - before, 0), current.bytes) : 0;
+  return finished + partial;
+}
+
+/** How far a clean is, from 0 to just under 1. By size, so one huge folder does not read as one of many. */
+export function cleanFraction(
+  items: ReadonlyArray<CleanItemPreview>,
+  done: ReadonlyArray<CleanItemResult>,
+  progress: CleanProgressPayload | null,
+): number {
+  const planned = items.reduce((sum, item) => sum + item.bytes, 0);
+  if (planned <= 0) return items.length === 0 ? 0 : Math.min(done.length / items.length, 0.99);
+  return Math.min(cleanedBytes(items, done, progress) / planned, 0.99);
 }
 
 /** The acknowledgement names what is really at stake: only the Recycle Bin cannot be undone. */
@@ -75,33 +99,30 @@ export function refusedReasonText(reason: string): string {
   }
 }
 
-/** What happens to a category's files after they are deleted. */
-export function recoveryNote(category: CategoryId, items: ReadonlyArray<CleanItemPreview>): string {
-  if (category === 'recycle-bin') return 'Cannot be recovered';
-  const kinds = new Set(items.map((item) => item.recovery.kind));
-  if (kinds.has('junk') && kinds.has('regenerate')) return 'Some items cannot be recovered';
-  if (kinds.has('junk')) return 'Recreated by the apps that use them';
-  if (kinds.has('regenerate')) return 'Downloaded again when needed';
-  return '';
-}
-
-function groupByCategory<T extends { category: CategoryId }>(items: ReadonlyArray<T>): Array<[CategoryId, T[]]> {
-  return CATEGORY_ORDER.map((category): [CategoryId, T[]] => [
-    category,
-    items.filter((item) => item.category === category),
-  ]).filter(([, entries]) => entries.length > 0);
-}
-
-export function groupPreviewByCategory(items: ReadonlyArray<CleanItemPreview>) {
-  return groupByCategory(items);
-}
-
-export function groupResultsByCategory(items: ReadonlyArray<CleanItemResult>) {
-  return groupByCategory(items);
+/** Why an item was left alone, or not finished. */
+function reasonText(reason: CleanItemReason): string {
+  switch (reason) {
+    case 'admin-declined':
+      return 'Left alone, because administrator approval was not given.';
+    case 'admin-unavailable':
+      return 'Left alone, because Windows did not give administrator rights.';
+    case 'admin-stopped':
+      return 'The administrator step ended before this was finished.';
+    case 'kept-for-review':
+      return 'Kept, because it is recent and may still be needed. If you start Dust as administrator from Settings, you can clean it and still undo that.';
+    case 'no-longer-offered':
+      return 'Left alone. When Dust looked again, there was nothing here to clean.';
+    case 'not-safe':
+      return 'Left alone, because it could not be deleted safely.';
+    case 'stopped':
+      return 'You stopped the clean before this was finished.';
+  }
 }
 
 export function resultStatusText(item: CleanItemResult): string {
+  if (item.reason !== undefined) return reasonText(item.reason);
   if (item.status === 'partial') {
+    if (item.skippedLocked === 0) return 'Partly cleaned. Some of it could not be deleted, so it was left.';
     return item.skippedLocked === 1
       ? 'Partly cleaned. 1 file was in use, so it was left.'
       : `Partly cleaned. ${item.skippedLocked} files were in use, so they were left.`;

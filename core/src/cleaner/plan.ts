@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { sep } from 'node:path';
+import { aboutMatch } from '../rules/about';
+import type { MatchAbout } from '../rules/about';
 import type { Action, ActionGrade, CategoryId, Recovery, Rule, RuleContext } from '../rules/types';
 import { validateRules } from '../rules/validate';
-import { checkDeletable, canonicalizePath } from './guard';
+import { SYSTEM_TEMP_RULE_ID } from './action';
+import { checkDeletable, canonicalizePath, gradeTempLocation } from './guard';
 import type { GuardDenial, GuardOptions } from './guard';
 
-export type RefusedReason = GuardDenial | 'duplicate' | 'nested' | 'invalid-recovery';
+export type RefusedReason = GuardDenial | 'duplicate' | 'nested' | 'invalid-recovery' | 'unsafe-temp-location';
 
 export interface PlanItem {
   ruleId: string;
@@ -15,7 +18,11 @@ export interface PlanItem {
   grade: ActionGrade;
   recovery: Recovery;
   evidence: string;
+  /** What it is. Unset only for an item of an older saved scan. */
+  about?: MatchAbout;
   action: Action;
+  /** Only an administrator can delete this; carried from the rule match. Unset: decided from the path. */
+  adminRequired?: boolean;
 }
 
 export interface RefusedMatch {
@@ -77,22 +84,37 @@ export async function buildPlan(rules: Rule[], ctx: RuleContext, options: BuildP
       const guardResult = checkDeletable(match.path, {
         ...(options.guard ?? {}),
         exemptExact: [match.path],
+        keepNewerThanMs: rule.action.kind === 'delete-path' ? rule.action.keepNewerThanMs : undefined,
       });
       if (!guardResult.allowed) {
         refused.push({ ruleId: rule.id, path: match.path, reason: guardResult.reason ?? 'protected-root' });
         continue;
       }
 
+      // Judged here as well as in the rule: a saved scan can hold a Temp folder an older version trusted blindly.
+      let grade = match.grade;
+      if (rule.id === SYSTEM_TEMP_RULE_ID) {
+        const location = gradeTempLocation(match.path, options.guard);
+        if (location === null) {
+          refused.push({ ruleId: rule.id, path: match.path, reason: 'unsafe-temp-location' });
+          continue;
+        }
+        if (location === 'review') grade = 'review';
+      }
+
       acceptedPaths.push(lower);
+      const about = aboutMatch(rule.id, normalized, match.about);
       items.push({
         ruleId: rule.id,
         category: rule.category,
         path: normalized,
         bytes: match.bytes,
-        grade: match.grade,
+        grade,
         recovery: match.recovery,
         evidence: match.evidence,
         action: rule.action,
+        ...(about === undefined ? {} : { about }),
+        ...(match.adminRequired === undefined ? {} : { adminRequired: match.adminRequired }),
       });
     }
   }

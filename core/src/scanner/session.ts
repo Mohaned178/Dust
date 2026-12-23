@@ -1,6 +1,6 @@
 import { normalize, sep } from 'node:path';
 import { AggregateTree } from '../model/tree';
-import type { FolderRecord, Marker, ProgressUpdate } from '../model/types';
+import type { FolderRecord, Marker, NotableFile, ProgressUpdate } from '../model/types';
 import { NodeFsEnumerator } from './enumerator';
 import type { Enumerator } from './enumerator';
 import { createExclusionPredicate } from './exclusions';
@@ -10,6 +10,8 @@ import { DEFAULT_POOL_LIMITS, defaultWorkerCount } from '../scan/limits';
 import { createNodeWorkerTransport, createScanWorker } from '../scan/node-worker';
 import type { MftWorkerEvent, MftWorkerInit } from '../scan/mft-worker';
 import { ScanCoordinator } from '../scan/coordinator';
+import { sourceNativeScannerPath } from '../scan/native-path';
+import { replayNativeTree, startNativeScan, type NativeScan } from '../scan/native-scan';
 import { volumeClusterSize } from '../system/cluster';
 
 export interface PoolOptions {
@@ -38,9 +40,15 @@ export interface SessionOptions {
    * any failure falls back to the directory walk before a folder is emitted.
    */
   mft?: boolean;
+  /**
+   * Use the Rust scanner (dust-scan.exe) when the MFT is not used. `exePath`
+   * says where it is; without it only a build in the source tree is found.
+   * Any failure falls back to the TypeScript walker before a folder is emitted.
+   */
+  native?: false | { exePath?: string };
 }
 
-export type ScanMethod = 'mft' | 'walk';
+export type ScanMethod = 'mft' | 'native' | 'walk';
 
 export interface ScanResult {
   root: string;
@@ -52,6 +60,8 @@ export interface ScanResult {
   bytesSeen: number;
   errors: number;
   markers: Marker[];
+  /** Large dumps, logs and temporary files, largest first. At most 5,000. */
+  notableFiles: NotableFile[];
   method?: ScanMethod;
 }
 
@@ -59,12 +69,14 @@ export class ScanSession {
   private readonly controller = new AbortController();
   private readonly abortFlag = new Int32Array(new SharedArrayBuffer(4));
   private coordinator: ScanCoordinator | null = null;
+  private nativeScan: NativeScan | null = null;
 
   constructor(private readonly options: SessionOptions) {}
 
   cancel(): void {
     this.controller.abort();
     Atomics.store(this.abortFlag, 0, 1);
+    this.nativeScan?.cancel();
     this.coordinator?.cancel();
   }
 
@@ -79,50 +91,19 @@ export class ScanSession {
       return this.startLegacy(startedAt, tree, isExcluded, root, clusterSize);
     }
 
-    if (this.controller.signal.aborted) {
-      tree.addFolder({
-        path: root,
-        bytes: 0,
-        allocatedBytes: 0,
-        fileCount: 0,
-        folderCount: 0,
-        linkCount: 0,
-        newestMtimeMs: 0,
-        errorCount: 0,
-        partial: true,
-      });
-      return {
-        root,
-        status: 'cancelled',
-        tree,
-        startedAt,
-        finishedAt: Date.now(),
-        filesScanned: 0,
-        bytesSeen: 0,
-        errors: 0,
-        markers: [],
-      };
-    }
+    if (this.controller.signal.aborted) return cancelledResult(root, tree, startedAt);
 
     const pool = this.options.pool ?? {};
     if (this.mftEligible(root)) {
       const viaMft = await this.startMft(root, tree, pool, startedAt);
       if (viaMft) return viaMft;
-      if (this.controller.signal.aborted) {
-        tree.addFolder(emptyPartialRecord(root));
-        return {
-          root,
-          status: 'cancelled',
-          tree,
-          startedAt,
-          finishedAt: Date.now(),
-          filesScanned: 0,
-          bytesSeen: 0,
-          errors: 0,
-          markers: [],
-          method: 'walk',
-        };
-      }
+      if (this.controller.signal.aborted) return { ...cancelledResult(root, tree, startedAt), method: 'walk' };
+    }
+    const nativePath = this.nativeScannerPath();
+    if (nativePath !== null) {
+      const viaNative = await this.startNative(nativePath, root, tree, pool, clusterSize, startedAt);
+      if (viaNative) return viaNative;
+      if (this.controller.signal.aborted) return { ...cancelledResult(root, tree, startedAt), method: 'walk' };
     }
     const limits = {
       splitAfterEntries: pool.splitAfterEntries ?? DEFAULT_POOL_LIMITS.splitAfterEntries,
@@ -170,6 +151,7 @@ export class ScanSession {
       bytesSeen: pooled.bytesSeen,
       errors: pooled.errors,
       markers: pooled.markers,
+      notableFiles: pooled.notableFiles,
       method: 'walk',
     };
   }
@@ -248,6 +230,7 @@ export class ScanSession {
               bytesSeen: event.bytesSeen,
               errors: event.errors,
               markers,
+              notableFiles: event.notableFiles,
               method: 'mft',
             });
             return;
@@ -256,6 +239,78 @@ export class ScanSession {
       worker.on('error', () => settle(null));
       worker.on('exit', () => settle(null));
     });
+  }
+
+  private nativeScannerPath(): string | null {
+    if (this.options.native === false || process.platform !== 'win32') return null;
+    // Both variables ask for one particular TypeScript implementation.
+    if (process.env.DUST_SCAN_METHOD === 'walk' || process.env.DUST_ENUMERATOR) return null;
+    return this.options.native?.exePath ?? sourceNativeScannerPath();
+  }
+
+  // Resolves null when the native scanner is missing or fails. Nothing is
+  // emitted until its whole output has been checked, so the caller can fall
+  // back to the walker with an untouched tree.
+  private async startNative(
+    exePath: string,
+    root: string,
+    tree: AggregateTree,
+    pool: PoolOptions,
+    clusterSize: number,
+    startedAt: number,
+  ): Promise<ScanResult | null> {
+    this.nativeScan = startNativeScan({
+      exePath,
+      root,
+      exclusions: this.options.exclusions,
+      clusterSize,
+      threads: pool.workers ?? defaultWorkerCount(),
+      onProgress: this.options.onProgress,
+    });
+    const output = await this.nativeScan.result;
+    this.nativeScan = null;
+    if (!output) return null;
+
+    const markers: Marker[] = [];
+    const cancelled = (): boolean => output.aborted || this.controller.signal.aborted;
+    // The last regular update may be 200 ms old, and a short scan has none.
+    if (!cancelled()) {
+      this.options.onProgress?.({
+        filesScanned: output.filesScanned,
+        bytesSeen: output.bytesSeen,
+        currentPath: root,
+        dirsCompleted: output.folders,
+        errors: output.errors,
+      });
+    }
+    await replayNativeTree(output.tree, root, {
+      onFolder: (record, isRoot) => {
+        if (isRoot) {
+          // A cancel while the folders were being handed over still counts.
+          tree.addFolder(cancelled() ? { ...record, partial: true } : record);
+          return;
+        }
+        tree.addFolder(record);
+        this.options.onFolder?.(record);
+      },
+      onMarker: (marker) => {
+        markers.push(marker);
+        this.options.onMarker?.(marker);
+      },
+    });
+    return {
+      root,
+      status: cancelled() ? 'cancelled' : 'complete',
+      tree,
+      startedAt,
+      finishedAt: Date.now(),
+      filesScanned: output.filesScanned,
+      bytesSeen: output.bytesSeen,
+      errors: output.errors,
+      markers,
+      notableFiles: output.notableFiles,
+      method: 'native',
+    };
   }
 
   private startLegacy(
@@ -296,13 +351,15 @@ export class ScanSession {
       bytesSeen: stats.bytesSeen,
       errors: stats.errors,
       markers: stats.markers,
+      notableFiles: stats.notableFiles,
     };
   }
 }
 
-function emptyPartialRecord(path: string): FolderRecord {
-  return {
-    path,
+/** A scan that was cancelled before it read anything. */
+function cancelledResult(root: string, tree: AggregateTree, startedAt: number): ScanResult {
+  tree.addFolder({
+    path: root,
     bytes: 0,
     allocatedBytes: 0,
     fileCount: 0,
@@ -311,6 +368,18 @@ function emptyPartialRecord(path: string): FolderRecord {
     newestMtimeMs: 0,
     errorCount: 0,
     partial: true,
+  });
+  return {
+    root,
+    status: 'cancelled',
+    tree,
+    startedAt,
+    finishedAt: Date.now(),
+    filesScanned: 0,
+    bytesSeen: 0,
+    errors: 0,
+    markers: [],
+    notableFiles: [],
   };
 }
 

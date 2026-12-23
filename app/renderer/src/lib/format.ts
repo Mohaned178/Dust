@@ -44,6 +44,11 @@ export function formatDay(ms: number): string {
   return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(new Date(ms));
 }
 
+/** A full date such as "14 Mar 2026", in the user's locale. */
+export function formatDate(ms: number): string {
+  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(ms));
+}
+
 /** "just now", "5 minutes ago", "2 days ago", or "never" for null. */
 export function formatRelativeTime(ms: number | null, now = Date.now()): string {
   if (ms === null) return 'never';

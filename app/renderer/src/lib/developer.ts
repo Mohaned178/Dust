@@ -85,9 +85,13 @@ export function activitySourceText(project: DevProject): string {
   }
 }
 
+const TOOL_FILES = /^part of a tool's own files/i;
+
 /** The line under a project's name: how to bring it back, or why it is not offered. */
 export function projectSubline(project: DevProject): string {
   if (project.pinned) return 'You chose to keep this project.';
+  const toolReason = project.reasons.find((reason) => TOOL_FILES.test(reason));
+  if (project.offered && toolReason !== undefined) return toolReason;
   if (project.offered) return project.restoreCommand !== null ? `Rebuild with ${project.restoreCommand}` : project.path;
   const reasons = [...new Set(project.reasons.map(plainReason))];
   return reasons.length > 0 ? reasons.join(' ') : 'Dust does not offer this one.';
@@ -96,6 +100,7 @@ export function projectSubline(project: DevProject): string {
 /** The engine's reasons are written for developers of Dust; say them in plain words. */
 export function plainReason(reason: string): string {
   if (/installed app/i.test(reason)) return 'Part of an installed app. Deleting it could break that app.';
+  if (/in the temp folder/i.test(reason)) return 'In the Temp folder. Dust cleans it with the temporary files.';
   if (/global install/i.test(reason)) return 'Part of a global install. Deleting it could break those tools.';
   if (/plug.n.play/i.test(reason)) return 'Uses Yarn Plug’n’Play, so there is no node_modules to clean.';
   if (/no manifest or lockfile/i.test(reason)) return 'Nothing here to rebuild it from.';

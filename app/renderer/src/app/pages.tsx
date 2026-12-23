@@ -1,21 +1,15 @@
 import { lazy } from 'react';
 import type { ComponentType } from 'react';
-import {
-  AppsNavIcon,
-  CleanNavIcon,
-  DeveloperNavIcon,
-  HealthNavIcon,
-  HomeNavIcon,
-  SettingsNavIcon,
-  StartupNavIcon,
-} from '../ui/icons';
+import { AppsNavIcon, CleanNavIcon, HealthNavIcon, HomeNavIcon, SettingsNavIcon, StartupNavIcon } from '../ui/icons';
 import type { IconComponent } from '../ui/icons';
 import type { PageId } from './nav';
 
 export interface PageDefinition {
   id: PageId;
   label: string;
-  icon: IconComponent;
+  icon?: IconComponent;
+  /** Opened from this page instead of the sidebar, where this page then stays marked. */
+  parent?: PageId;
   Component: ComponentType;
 }
 
@@ -37,6 +31,6 @@ export const PAGES: readonly PageDefinition[] = [
   { id: 'apps', label: 'Apps', icon: AppsNavIcon, Component: AppsPage },
   { id: 'startup', label: 'Startup', icon: StartupNavIcon, Component: StartupPage },
   { id: 'health', label: 'PC Health', icon: HealthNavIcon, Component: HealthPage },
-  { id: 'developer', label: 'Developer', icon: DeveloperNavIcon, Component: DeveloperPage },
+  { id: 'developer', label: 'Developer', parent: 'cleanup', Component: DeveloperPage },
   { id: 'settings', label: 'Settings', icon: SettingsNavIcon, Component: SettingsPage },
 ];

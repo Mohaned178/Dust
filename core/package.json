@@ -9,6 +9,7 @@
   "scripts": {
     "test": "vitest run",
     "test:watch": "vitest",
+    "build:native": "node scripts/build-native.mjs",
     "bench": "tsx scripts/bench-scan.ts",
     "typecheck": "tsc --noEmit",
     "bench:check": "tsx scripts/bench-scan.ts --root C:\\ --method walk --runs 5 --rules --check ../docs/superpowers/notes/scan-baseline-walk.json"

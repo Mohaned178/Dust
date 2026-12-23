@@ -39,6 +39,8 @@ export class FakeRegistryStore implements RegistryStore {
   readonly backups: Array<{ source: RunSource; raw: string }>;
   readonly windowsDisabled: Record<StartupSource, string[]>;
   failNextWrite = false;
+  /** Unset by default: without it, shortcuts go to the backup folder. */
+  writeApprovedDisabled?: NonNullable<RegistryStore['writeApprovedDisabled']>;
 
   constructor(options: FakeRegistryOptions = {}) {
     this.run = { ...emptyRun(), ...options.run };

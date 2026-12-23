@@ -513,7 +513,7 @@ describe('Uninstall wizard', () => {
 
     it('is offered for a leftovers-only review of an app that needs it, and sends the plan id', async () => {
       const user = userEvent.setup();
-      const relaunchElevatedUninstall = vi.fn(async () => {});
+      const relaunchElevatedUninstall = vi.fn(async () => 'started' as const);
       await openApps(
         makeApi({
           listUninstallApps: list([ORPHAN]),
@@ -523,7 +523,7 @@ describe('Uninstall wizard', () => {
       );
       await user.click(await screen.findByRole('button', { name: 'Uninstall Orphan' }));
       const dialog = await screen.findByRole('dialog');
-      await user.click(await within(dialog).findByRole('button', { name: 'Relaunch as administrator' }));
+      await user.click(await within(dialog).findByRole('button', { name: 'Restart as administrator' }));
       expect(relaunchElevatedUninstall).toHaveBeenCalledWith('plan-1');
     });
 
@@ -540,9 +540,25 @@ describe('Uninstall wizard', () => {
       );
       await user.click(await screen.findByRole('button', { name: 'Uninstall Orphan' }));
       const dialog = await screen.findByRole('dialog');
-      await user.click(await within(dialog).findByRole('button', { name: 'Relaunch as administrator' }));
+      await user.click(await within(dialog).findByRole('button', { name: 'Restart as administrator' }));
       expect(await within(dialog).findByText(/could not restart with administrator rights/)).toBeInTheDocument();
       expect(within(dialog).queryByText('Windows said no')).not.toBeInTheDocument();
+    });
+
+    it('says plainly when the rights came from another Windows account, and stays usable', async () => {
+      const user = userEvent.setup();
+      await openApps(
+        makeApi({
+          listUninstallApps: list([ORPHAN]),
+          previewUninstall: async () => ({ ok: true, preview: adminPreview }),
+          relaunchElevatedUninstall: async () => 'other-account',
+        }),
+      );
+      await user.click(await screen.findByRole('button', { name: 'Uninstall Orphan' }));
+      const dialog = await screen.findByRole('dialog');
+      await user.click(await within(dialog).findByRole('button', { name: 'Restart as administrator' }));
+      expect(await within(dialog).findByText(/came from a different Windows account/)).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: 'Restart as administrator' })).toBeEnabled();
     });
 
     it('is absent after a verified uninstall, when nothing needs it, and when already elevated', async () => {
@@ -554,7 +570,7 @@ describe('Uninstall wizard', () => {
       await user.click(within(dialog).getByRole('button', { name: 'Uninstall' }));
       await within(dialog).findByText(/left these behind/);
       expect(within(dialog).getByText(/Some items need administrator rights/)).toBeInTheDocument();
-      expect(within(dialog).queryByRole('button', { name: 'Relaunch as administrator' })).not.toBeInTheDocument();
+      expect(within(dialog).queryByRole('button', { name: 'Restart as administrator' })).not.toBeInTheDocument();
     });
   });
 });
@@ -627,7 +643,7 @@ describe('Removal after relaunching as administrator', () => {
 
   it('relaunches instead of running when it needs administrator rights and Dust is not elevated', async () => {
     const user = userEvent.setup();
-    const relaunchElevatedUninstall = vi.fn(async () => {});
+    const relaunchElevatedUninstall = vi.fn(async () => 'started' as const);
     const executeUninstall = vi.fn<DustApi['executeUninstall']>();
     const adminPlan = makeUninstallPreview({
       totals: { ...plan.totals, adminItems: 1 },

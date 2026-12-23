@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  approvedDisabledValue,
+  createMachineRegistryStore,
   disableStartupEntry,
   enableStartupEntry,
   entryId,
@@ -308,5 +310,58 @@ describe('removeStartupBackup', () => {
     const result = await removeStartupBackup(entryId('hkcu-run', 'Ghost'), makeStore({}));
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reason).toBe('not-found');
+  });
+});
+
+describe('machine-wide entries', () => {
+  const shortcut = { fileName: 'Tool.lnk', name: 'Tool', command: 'C:\\Tools\\tool.exe' };
+  const id = entryId('startup-folder-common', 'Tool');
+
+  it('turns a shared shortcut off with the switch Windows uses, and on again', async () => {
+    const registry = new FakeRegistryStore();
+    const folders = new FakeFolderStore({ shortcuts: { 'startup-folder-common': [shortcut] } });
+    registry.writeApprovedDisabled = async (source, name) => {
+      registry.windowsDisabled[source].push(name);
+    };
+    const store = makeStore({ registry, folders });
+
+    const off = await disableStartupEntry(id, store);
+    expect(off.ok && off.entries.find((entry) => entry.id === id)?.state).toBe('disabled');
+    // The shortcut never leaves the shared folder.
+    expect(folders.shortcuts['startup-folder-common']).toEqual([shortcut]);
+    expect(folders.backups).toEqual([]);
+
+    const on = await enableStartupEntry(id, store);
+    expect(on.ok && on.entries.find((entry) => entry.id === id)?.state).toBe('enabled');
+  });
+
+  it('writes the time as Windows does', () => {
+    const value = approvedDisabledValue(Date.UTC(2026, 0, 5));
+    expect(value).toHaveLength(12);
+    expect(value.readUInt32LE(0)).toBe(3);
+    expect(value.readBigUInt64LE(4) / 10_000n - 11_644_473_600_000n).toBe(BigInt(Date.UTC(2026, 0, 5)));
+  });
+
+  it('ignores a backup in the registry of the user that claims to be machine-wide', async () => {
+    const forged = {
+      v: 1 as const,
+      id: entryId('hklm-run', 'Updater'),
+      name: 'Updater',
+      command: 'C:\\Users\\alice\\evil.exe',
+      source: 'hklm-run' as const,
+      disabledAt: 1,
+    };
+    const registry = new FakeRegistryStore({ backups: [{ source: 'hkcu-run', envelope: forged }] });
+    const result = await enableStartupEntry(forged.id, makeStore({ registry }));
+    expect(result).toMatchObject({ ok: false, reason: 'not-found' });
+    expect(registry.run['hklm-run']).toEqual([]);
+  });
+
+  it('has a store that cannot reach the entries of one user', async () => {
+    const store = createMachineRegistryStore();
+    await expect(store.writeRunValue('hkcu-run', 'x', 'y')).rejects.toThrow(/machine-wide/);
+    await expect(store.deleteBackupValue('hkcu-run', 'x')).rejects.toThrow(/machine-wide/);
+    await expect(store.writeApprovedEnabled('startup-folder-user', 'x')).rejects.toThrow(/machine-wide/);
+    await expect(store.readRunValue('hkcu-run', 'x')).rejects.toThrow(/machine-wide/);
   });
 });

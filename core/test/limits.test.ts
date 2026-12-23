@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { defaultWorkersForVolume } from '../src/scan/limits';
+import { defaultWorkerCount, defaultWorkersForVolume } from '../src/scan/limits';
+
+describe('defaultWorkerCount', () => {
+  it('leaves one core free, between two and eight workers', () => {
+    expect([1, 2, 3, 4, 6, 9, 32].map((cores) => defaultWorkerCount(cores))).toEqual([2, 2, 2, 3, 5, 8, 8]);
+  });
+});
 
 describe('defaultWorkersForVolume', () => {
   it('uses two workers for spinning disks', () => {
@@ -9,7 +15,7 @@ describe('defaultWorkersForVolume', () => {
   it('falls back to the default count for ssd and unknown media', () => {
     const ssd = defaultWorkersForVolume('ssd');
     const unknown = defaultWorkersForVolume(undefined);
-    expect(ssd).toBeGreaterThanOrEqual(4);
+    expect(ssd).toBe(defaultWorkerCount());
     expect(unknown).toBe(ssd);
   });
 });

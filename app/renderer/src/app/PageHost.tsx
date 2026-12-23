@@ -51,7 +51,8 @@ function PageSlot({ page }: { page: PageDefinition }) {
       }}
       className="h-full scroll-pb-24 overflow-y-auto"
     >
-      <div className="mx-auto max-w-[1040px] px-8 pt-2 pb-8 max-[1099px]:px-6">
+      {/* A page marked data-fill uses the whole window and scrolls inside itself, like a file list. */}
+      <div className="mx-auto max-w-[1040px] px-8 pt-2 pb-8 has-[[data-fill]]:h-full has-[[data-fill]]:max-w-[1600px] has-[[data-fill]]:pb-0 max-[1099px]:px-6">
         <ErrorBoundary>
           <Suspense fallback={<PageFallback />}>
             <page.Component />

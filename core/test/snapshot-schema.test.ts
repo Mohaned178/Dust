@@ -66,6 +66,36 @@ describe('parseSnapshot', () => {
     expect(() => parseSnapshot(JSON.stringify(missing))).toThrow(SnapshotCorruptError);
   });
 
+  it('keeps recovery and administrator needs, and still loads scans saved without them', () => {
+    const base = validSnapshot();
+    const match = base.matches[0]!;
+    const full = {
+      ...base,
+      categories: [{ ruleId: 'dev-maven', category: 'dev-caches', bytes: 1, items: 1 }],
+      matches: [
+        {
+          ...match,
+          adminRequired: true,
+          recovery: { kind: 'junk' as const, reason: 'Rebuilt by Windows' },
+          about: { kind: 'logs' as const, files: 2, newestMs: 1, types: ['log'] },
+        },
+        { ...match, category: 'dev-caches', recovery: { kind: 'regenerate' as const, command: 'yarn install' } },
+        match,
+      ],
+    };
+    expect(parseSnapshot(JSON.stringify(full))).toEqual(full);
+    for (const bad of [
+      { about: 'logs' },
+      { about: { kind: 'logs', files: 'many' } },
+      { adminRequired: 'yes' },
+      { recovery: {} },
+      { recovery: { kind: 'regenerate', reason: 'x' } },
+    ]) {
+      const broken = { ...base, matches: [{ ...match, ...bad }] };
+      expect(() => parseSnapshot(JSON.stringify(broken)), JSON.stringify(bad)).toThrow(SnapshotCorruptError);
+    }
+  });
+
   it('rejects entries with bad field types', () => {
     const badDisks = { ...validSnapshot(), disks: [{ volume: 'F:\\', totalBytes: 'lots', freeBytes: 1 }] };
     expect(() => parseSnapshot(JSON.stringify(badDisks))).toThrow(SnapshotCorruptError);

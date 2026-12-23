@@ -52,7 +52,14 @@ export interface RecencyThresholds {
   occasionalDays: number;
 }
 
-export interface ProjectOptions {
+export interface ProjectPlaces {
+  /** Projects below a dot-folder directly in here belong to a tool. Unset: the current user's profile. */
+  userProfile?: string;
+  /** Temp folders the Temp rule cleans. What is in them is not offered a second time as a project. */
+  tempFolders?: string[];
+}
+
+export interface ProjectOptions extends ProjectPlaces {
   now?: () => number;
   thresholds?: Partial<RecencyThresholds>;
   pins?: string[];

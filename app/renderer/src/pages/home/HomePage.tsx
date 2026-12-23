@@ -25,7 +25,7 @@ function usedBytes(volume: DashboardVolumeCard): number | null {
   return Math.max(volume.totalBytes - volume.freeBytes, 0);
 }
 
-/** Home's headline covers the categories Quick Clean covers: the ones that are safe to remove by default. */
+/** Home's headline is what Quick clean takes: its categories, without items to review or that need an administrator. */
 const HEADLINE_CATEGORIES = new Set<CategoryId>(QUICK_CLEAN_CATEGORY_IDS);
 
 export function HomePage() {
@@ -101,11 +101,11 @@ export function HomePage() {
     const notes: string[] = [];
     if (data.status === 'cancelled') notes.push('The last scan was cancelled, so these figures may be incomplete.');
     if (data.rulesStale) notes.push('Dust’s cleanup rules changed after this scan. Scan again for current figures.');
-    if (data.depthLimited) notes.push('Some very deep folders were not checked.');
     const rows = data.categories
-      .filter((row) => HEADLINE_CATEGORIES.has(row.category) && row.bytes > 0)
-      .sort((a, b) => QUICK_CLEAN_CATEGORY_IDS.indexOf(a.category) - QUICK_CLEAN_CATEGORY_IDS.indexOf(b.category))
-      .map((row) => ({ category: row.category, bytes: row.bytes }));
+      .filter((row) => HEADLINE_CATEGORIES.has(row.category))
+      .map((row) => ({ category: row.category, bytes: row.quickBytes ?? row.bytes }))
+      .filter((row) => row.bytes > 0)
+      .sort((a, b) => QUICK_CLEAN_CATEGORY_IDS.indexOf(a.category) - QUICK_CLEAN_CATEGORY_IDS.indexOf(b.category));
     return {
       kind: 'results',
       root: system.root,

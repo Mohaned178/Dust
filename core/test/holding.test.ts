@@ -45,6 +45,23 @@ describe('HoldingStore', () => {
     expect(readdirSync(manifestDir)).toEqual([]);
   });
 
+  it('holds many paths with one plan, and one failure does not stop the others', () => {
+    const first = fixture.file('many/a/same.txt', 'aa');
+    const second = fixture.file('many/b/same.txt', 'bbb');
+    const results = store.holdMany('session-many', [
+      { path: first, bytes: 2 },
+      { path: join(fixture.root, 'many', 'missing.txt'), bytes: 9 },
+      { path: 'relative.txt', bytes: 9 },
+      { path: second, bytes: 3 },
+    ]);
+    expect(results.map((result) => result.status)).toEqual(['held', 'already-gone', 'failed', 'held']);
+    expect(store.list()).toMatchObject([{ id: 'session-many', items: 2, bytes: 5 }]);
+    expect(store.undo('session-many')).toMatchObject({ restored: 2, conflicts: [], errors: [] });
+    expect(readFileSync(first, 'utf8')).toBe('aa');
+    expect(readFileSync(second, 'utf8')).toBe('bbb');
+    expect(store.list()).toEqual([]);
+  });
+
   it('keeps several items in one session and restores missing parent folders', () => {
     const one = fixture.file('deep/one/file.txt', '1');
     const two = fixture.file('deep/two/file.txt', '22');

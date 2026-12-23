@@ -23,7 +23,8 @@ export function pruneSnapshotAfterCleanup(snapshot: SnapshotData, report: Cleanu
 
   for (const item of report.items) {
     const key = pathKey(item.path);
-    if (item.status === 'done' || item.status === 'already-gone') {
+    const freed = item.deletedBytes + (item.heldBytes ?? 0);
+    if (item.folderKept !== true && (item.status === 'done' || item.status === 'already-gone')) {
       const entry = folderByKey.get(key);
       const bytes = entry?.bytes ?? item.plannedBytes;
       gonePaths.push(item.path);
@@ -36,11 +37,12 @@ export function pruneSnapshotAfterCleanup(snapshot: SnapshotData, report: Cleanu
         folderCount: entry?.folderCount ?? 0,
       });
       categoryItems.push({ ...item, deletedBytes: bytes });
-    } else if (item.status === 'partial') {
-      partialFreed.set(key, (partialFreed.get(key) ?? 0) + item.deletedBytes);
+    } else if (item.status === 'partial' || item.folderKept === true) {
+      // A kept folder is still there even when its clean is done. Held bytes have left it as well.
+      partialFreed.set(key, (partialFreed.get(key) ?? 0) + freed);
       deductions.push({
         key,
-        bytes: item.deletedBytes,
+        bytes: freed,
         allocatedBytes: 0,
         fileCount: 0,
         folderCount: 0,

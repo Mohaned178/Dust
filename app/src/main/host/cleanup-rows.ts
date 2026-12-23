@@ -1,4 +1,4 @@
-import type { CleanReport, ResultRow } from '../../shared/ipc';
+import type { CleanItemResult, CleanReport, ResultRow } from '../../shared/ipc';
 import { pathKey } from './results';
 
 interface Deduction {
@@ -11,6 +11,11 @@ interface Deduction {
   partial: boolean;
 }
 
+/** The item's own file or folder no longer exists. A Temp folder stays even when its clean is done. */
+export function isItemGone(item: CleanItemResult): boolean {
+  return item.folderKept !== true && (item.status === 'done' || item.status === 'already-gone');
+}
+
 export function applyCleanReport(rows: ResultRow[], report: CleanReport): ResultRow[] {
   const byKey = new Map(rows.map((row) => [pathKey(row.path), row]));
   const goneKeys = new Set<string>();
@@ -18,17 +23,17 @@ export function applyCleanReport(rows: ResultRow[], report: CleanReport): Result
 
   for (const item of report.items) {
     const key = pathKey(item.path);
-    if (item.status === 'done' || item.status === 'already-gone') {
+    if (isItemGone(item)) {
       goneKeys.add(key);
-    } else if (item.status === 'partial') {
+    } else if (item.status === 'partial' || item.folderKept === true) {
       deductions.push({
         key,
-        bytes: item.deletedBytes,
-        allocatedBytes: item.deletedBytes,
+        bytes: item.deletedBytes + item.heldBytes,
+        allocatedBytes: item.deletedBytes + item.heldBytes,
         fileCount: 0,
         folderCount: 0,
         linkCount: 0,
-        partial: true,
+        partial: item.status === 'partial',
       });
     }
   }

@@ -1,46 +1,32 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type {
-  CleanItemPreview,
-  CleanPreview,
-  CleanPreviewRequest,
-  CleanReport,
-  DashboardVolumeCard,
-} from '../../../../src/shared/ipc';
+import type { CleanPreview, CleanPreviewRequest, CleanReport } from '../../../../src/shared/ipc';
 import { useApi } from '../../lib/api';
 import {
   acknowledgementLabel,
   acknowledgementPaths,
   cleanErrorMessage,
-  groupPreviewByCategory,
-  groupResultsByCategory,
-  heldPreviewBytes,
   needsAcknowledgement,
   newCleanId,
-  recoveryNote,
-  refusedReasonText,
-  resultStatusText,
 } from '../../lib/clean';
-import { categoryName } from '../../lib/categories';
 import { formatBytes, formatCount } from '../../lib/format';
 import { useCleanStore } from '../../stores/clean';
 import { useCleanupStore } from '../../stores/cleanup';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useDevStore } from '../../stores/dev';
 import { refreshHolding, useHoldingStore } from '../../stores/holding';
+import { fallbackOwner, useOwnersStore } from '../../stores/owners';
 import { useScanStore } from '../../stores/scan';
 import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Checkbox';
 import { Dialog } from '../../ui/Dialog';
-import { RelativeTime } from '../../ui/Display';
-import { GradePill } from '../../ui/Badge';
-import { CopyLine } from '../../ui/CopyLine';
-import { ChevronRightIcon, SuccessIcon } from '../../ui/icons';
 import { Notice } from '../../ui/Notice';
 import { ProgressBar } from '../../ui/ProgressBar';
-import { Skeleton } from '../../ui/Skeleton';
-import { UsageBar } from '../../ui/UsageBar';
-import { HeldSection } from '../../app/HeldSection';
+import { CleanPlan } from './CleanPlan';
+import type { DriveUse } from './CleanPlan';
+import { CleanProgress } from './CleanProgress';
+import { CleanSummary } from './CleanSummary';
+import type { DriveChange } from './CleanSummary';
 import { refreshAfterClean } from './refresh';
 
 export interface CleanDialogProps {
@@ -56,232 +42,16 @@ export interface CleanDialogProps {
 type Step =
   | { kind: 'planning' }
   | { kind: 'plan'; preview: CleanPreview }
-  | { kind: 'deleting'; preview: CleanPreview; cleanId: string }
+  | { kind: 'deleting'; preview: CleanPreview; cleanId: string; startedAt: number }
   | { kind: 'done'; preview: CleanPreview; report: CleanReport; drive: DriveChange }
   | { kind: 'failed'; message: string };
-
-interface DriveUse {
-  usedBytes: number;
-  totalBytes: number;
-}
-
-/** The drive's use as the app read it before the clean and again afterwards. Both come from the backend. */
-interface DriveChange {
-  root: string;
-  before: DriveUse | null;
-  /** Null until the drive has been read again. */
-  after: DriveUse | null;
-}
-
-/** Items shown per category in the plan. The totals always cover every item. */
-const ITEM_LIST_CAP = 200;
 
 function driveUse(root: string): DriveUse | null {
   const volume = useDashboardStore
     .getState()
-    .dashboard.data?.volumes.find(
-      (candidate: DashboardVolumeCard) => candidate.root.toLowerCase() === root.toLowerCase(),
-    );
+    .dashboard.data?.volumes.find((candidate) => candidate.root.toLowerCase() === root.toLowerCase());
   if (volume === undefined || volume.totalBytes === null || volume.freeBytes === null) return null;
-  return { usedBytes: Math.max(volume.totalBytes - volume.freeBytes, 0), totalBytes: volume.totalBytes };
-}
-
-function PlanItem({ item }: { item: CleanItemPreview }) {
-  return (
-    <li className="flex flex-col gap-1 rounded-control bg-canvas p-3">
-      <div className="flex items-start justify-between gap-3">
-        <span className="min-w-0 font-mono text-caption break-all text-ink-2">{item.path}</span>
-        <span className="shrink-0 text-caption font-semibold tabular-nums">{formatBytes(item.bytes)}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <GradePill grade={item.grade} />
-        <span className="text-caption text-ink-2">
-          {item.recovery.kind === 'regenerate' ? 'Can be rebuilt with:' : item.recovery.text}
-        </span>
-      </div>
-      {item.recovery.kind === 'regenerate' ? (
-        <CopyLine text={item.recovery.text} label={`Copy the rebuild command for ${item.path}`} />
-      ) : null}
-      <p className="text-caption text-ink-2">{item.evidence}</p>
-      {item.adminRequired ? <p className="text-caption text-ink-2">Needs administrator rights.</p> : null}
-    </li>
-  );
-}
-
-function PlanCategories({ preview }: { preview: CleanPreview }) {
-  return (
-    <ul className="flex flex-col gap-2" aria-label="What will be deleted, by category">
-      {groupPreviewByCategory(preview.items).map(([category, items]) => {
-        const bytes = items.reduce((sum, item) => sum + item.bytes, 0);
-        const note = recoveryNote(category, items);
-        return (
-          <li key={category} className="rounded-control border border-border">
-            <details className="group">
-              <summary className="flex cursor-pointer list-none items-center gap-2 rounded-control px-3 py-2 hover:bg-surface-hover">
-                <ChevronRightIcon
-                  className="dur-faster size-4 shrink-0 text-ink-2 transition-transform group-open:rotate-90"
-                  aria-hidden="true"
-                />
-                <span className="min-w-0 flex-1">
-                  <span className="block text-body font-semibold">{categoryName(category)}</span>
-                  {note ? <span className="block text-caption text-ink-2">{note}</span> : null}
-                </span>
-                <span className="shrink-0 text-caption text-ink-2">
-                  {formatCount(items.length)} {items.length === 1 ? 'item' : 'items'}
-                </span>
-                <span className="w-16 shrink-0 text-right text-body font-semibold tabular-nums">
-                  {formatBytes(bytes)}
-                </span>
-              </summary>
-              <ul className="flex flex-col gap-2 border-t border-border p-3">
-                {items.slice(0, ITEM_LIST_CAP).map((item) => (
-                  <PlanItem key={`${item.ruleId}:${item.path}`} item={item} />
-                ))}
-                {items.length > ITEM_LIST_CAP ? (
-                  <li className="text-caption text-ink-2">
-                    And {formatCount(items.length - ITEM_LIST_CAP)} smaller items in this category.
-                  </li>
-                ) : null}
-              </ul>
-            </details>
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
-function RefusedItems({ refused }: { refused: CleanPreview['refused'] }) {
-  return (
-    <details className="group rounded-control border border-border">
-      <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2 text-caption text-ink-2 hover:bg-surface-hover">
-        <ChevronRightIcon
-          className="dur-faster size-4 shrink-0 transition-transform group-open:rotate-90"
-          aria-hidden="true"
-        />
-        {refused.length === 1
-          ? '1 matching item is not included'
-          : `${formatCount(refused.length)} matching items are not included`}
-      </summary>
-      <ul className="flex flex-col gap-2 border-t border-border p-3">
-        {refused.map((entry) => (
-          <li key={`${entry.ruleId}:${entry.path}`} className="flex flex-col">
-            <span className="font-mono text-caption break-all text-ink-2">{entry.path}</span>
-            <span className="text-caption text-ink-2">{refusedReasonText(entry.reason)}</span>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-}
-
-function DriveLine({ label, use }: { label: string; use: DriveUse }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <p className="text-caption text-ink-2">
-        {label}: {formatBytes(use.usedBytes)} of {formatBytes(use.totalBytes)} used
-      </p>
-      <UsageBar
-        segments={[{ id: 'used', label: 'Used', bytes: use.usedBytes }]}
-        totalBytes={use.totalBytes}
-        label={`${label}: space used`}
-        legend={false}
-      />
-    </div>
-  );
-}
-
-function Summary({
-  preview,
-  report,
-  drive,
-  onRelaunch,
-}: {
-  preview: CleanPreview;
-  report: CleanReport;
-  drive: DriveChange;
-  onRelaunch: () => void;
-}) {
-  const api = useApi();
-  const adminPaths = new Set(preview.items.filter((item) => item.adminRequired).map((item) => item.path));
-  const problems = report.items.filter((item) => item.status === 'failed' || item.status === 'partial');
-  const needsAdmin = problems.some((item) => adminPaths.has(item.path));
-  return (
-    <div className="flex flex-col gap-4">
-      <div role="status" className="flex items-center gap-3">
-        <SuccessIcon className="size-8 shrink-0 text-safe" aria-hidden="true" />
-        <div>
-          <p className="text-hero font-semibold tabular-nums">{formatBytes(report.deletedBytes)}</p>
-          <p className="text-body text-ink-2">freed</p>
-        </div>
-      </div>
-      {report.heldBytes > 0 && report.holdSessionId !== null ? (
-        <HeldSection
-          sessionId={report.holdSessionId}
-          heldBytes={report.heldBytes}
-          what="this clean"
-          onEmptied={() => refreshAfterClean(api, report.root)}
-        />
-      ) : null}
-      {drive.before !== null || drive.after !== null ? (
-        <div className="flex flex-col gap-3">
-          {drive.before !== null ? <DriveLine label="Before" use={drive.before} /> : null}
-          {drive.after !== null ? <DriveLine label="Now" use={drive.after} /> : <Skeleton className="h-8 w-full" />}
-        </div>
-      ) : null}
-      <ul className="flex flex-col gap-1" aria-label="What was deleted, by category">
-        {groupResultsByCategory(report.items).map(([category, items]) => (
-          <li key={category} className="flex items-center justify-between gap-3 text-body">
-            <span>{categoryName(category)}</span>
-            <span className="font-semibold tabular-nums">
-              {formatBytes(items.reduce((sum, item) => sum + item.deletedBytes + item.heldBytes, 0))}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {report.items.some((item) => item.restoreCommand !== null) ? (
-        <section aria-label="Rebuild commands" className="flex flex-col gap-2">
-          <h3 className="text-body font-semibold">Bring them back</h3>
-          <ul className="flex max-h-40 flex-col gap-2 overflow-y-auto">
-            {report.items
-              .filter((item) => item.restoreCommand !== null)
-              .map((item) => (
-                <li key={`${item.ruleId}:${item.path}`} className="flex flex-col rounded-control bg-canvas p-3">
-                  <span className="font-mono text-caption break-all text-ink-2">{item.path}</span>
-                  <CopyLine text={item.restoreCommand!} label={`Copy the rebuild command for ${item.path}`} />
-                </li>
-              ))}
-          </ul>
-        </section>
-      ) : null}
-      {problems.length > 0 ? (
-        <Notice
-          variant="warning"
-          action={
-            needsAdmin ? (
-              <Button variant="secondary" onClick={onRelaunch}>
-                Relaunch as administrator
-              </Button>
-            ) : undefined
-          }
-        >
-          {problems.length === 1
-            ? '1 item could not be fully cleaned.'
-            : `${formatCount(problems.length)} items could not be fully cleaned.`}
-        </Notice>
-      ) : null}
-      {problems.length > 0 ? (
-        <ul className="flex max-h-40 flex-col gap-2 overflow-y-auto" aria-label="Items that were not fully cleaned">
-          {problems.map((item) => (
-            <li key={`${item.ruleId}:${item.path}`} className="flex flex-col rounded-control bg-canvas p-3">
-              <span className="font-mono text-caption break-all text-ink-2">{item.path}</span>
-              <span className="text-caption">{resultStatusText(item)}</span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
+  return { freeBytes: volume.freeBytes, totalBytes: volume.totalBytes };
 }
 
 /**
@@ -293,7 +63,11 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
   const [step, setStep] = useState<Step>({ kind: 'planning' });
   const [attempt, setAttempt] = useState(0);
   const [acknowledged, setAcknowledged] = useState(false);
+  const [adminChosen, setAdminChosen] = useState<ReadonlySet<string>>(new Set());
   const [problem, setProblem] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const owners = useOwnersStore((state) => state.owners);
+  const ownerOf = useCallback((path: string) => owners.get(path) ?? fallbackOwner(path), [owners]);
   // The first control of every step is the safe choice (Cancel, Done, Close); focus goes there as the step changes.
   const safeRef = useRef<HTMLButtonElement>(null);
   const mounted = useRef(true);
@@ -312,9 +86,15 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
     startedAttempt.current = attempt;
     setStep({ kind: 'planning' });
     setAcknowledged(false);
+    setAdminChosen(new Set());
     setProblem(null);
     api.previewClean(request).then(
-      (result) => {
+      async (result) => {
+        // The plan is grouped by program, so it waits for the names and does not regroup in front of the user.
+        if (result.ok) {
+          const paths = result.preview.items.map((item) => item.path);
+          await useOwnersStore.getState().load(api, paths);
+        }
         if (!mounted.current || startedAttempt.current !== attempt) return;
         setStep(
           result.ok
@@ -348,16 +128,30 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
     onClose();
   };
 
+  /** Everything that will be cleaned: all ordinary items, and the ticked ones that need an administrator. */
+  const preview = 'preview' in step ? step.preview : null;
+  const selected = useMemo(
+    () => (preview?.items ?? []).filter((item) => !item.adminRequired || adminChosen.has(item.path)),
+    [preview, adminChosen],
+  );
+
+  const stop = (cleanId: string) => {
+    setStopping(true);
+    void api.stopClean(cleanId).catch(() => setStopping(false));
+  };
+
   const confirm = async (preview: CleanPreview) => {
     const cleanId = newCleanId();
     const before = driveUse(preview.root);
     setProblem(null);
-    setStep({ kind: 'deleting', preview, cleanId });
+    setStopping(false);
+    setStep({ kind: 'deleting', preview, cleanId, startedAt: Date.now() });
     try {
       const result = await api.executeClean({
         cleanId,
         planId: preview.planId,
-        acknowledge: acknowledgementPaths(preview.items),
+        acknowledge: acknowledgementPaths(selected),
+        adminPaths: [...adminChosen],
       });
       if (!mounted.current) return;
       if (!result.ok) {
@@ -368,7 +162,7 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
       const { report } = result;
       useCleanupStore.getState().resetSelection();
       useDevStore.getState().resetSelection();
-      setStep({ kind: 'done', preview, report, drive: { root: report.root, before, after: null } });
+      setStep({ kind: 'done', preview, report, drive: { before, after: null } });
       // The "now" figure is read from the backend again, never worked out from the amount freed.
       await refreshAfterClean(api, report.root);
       if (!mounted.current) return;
@@ -383,8 +177,6 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
     }
   };
 
-  const relaunch = () => void api.relaunchElevated().catch(() => {});
-
   let body: ReactNode;
   let footer: ReactNode;
   let description: string | undefined;
@@ -393,7 +185,7 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
     case 'planning':
       description = 'Dust is working out exactly what would be deleted. Nothing is deleted yet.';
       body = (
-        <div role="status" className="flex flex-col gap-3">
+        <div role="status" className="flex flex-col gap-3 pb-2">
           {scopeNote ? <p className="text-body text-ink-2">{scopeNote}</p> : null}
           <ProgressBar label="Preparing the plan" />
           {request.scope === 'quick' && quickProgress !== null ? (
@@ -410,109 +202,81 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
       );
       break;
     case 'plan': {
-      const { preview } = step;
-      const needsAck = needsAcknowledgement(preview.items);
-      const heldBytes = heldPreviewBytes(preview.items);
-      const adminItems = preview.items.filter((item) => item.adminRequired).length;
-      const sourcePrefix = preview.source === 'live' ? 'Based on the scan from ' : 'Based on the saved scan from ';
+      const bytes = selected.reduce((sum, item) => sum + item.bytes, 0);
+      const needsAck = needsAcknowledgement(selected);
       description = scopeNote;
       body = (
-        <div className="flex flex-col gap-4">
-          <div>
-            <p className="text-hero font-semibold tabular-nums">{formatBytes(preview.totals.bytes)}</p>
-            <p className="text-body text-ink-2">
-              will be deleted · {formatCount(preview.totals.items)} {preview.totals.items === 1 ? 'item' : 'items'}
-            </p>
-          </div>
-          {preview.items.length === 0 ? (
-            <p className="text-body text-ink-2">There is nothing to clean here.</p>
-          ) : (
-            <PlanCategories preview={preview} />
-          )}
-          <p className="text-caption text-ink-2">
-            {preview.source === 'targeted' ? (
-              'Sizes were measured just now.'
-            ) : (
-              <>
-                {sourcePrefix}
-                <RelativeTime ms={Date.now() - (preview.scanAgeMs ?? 0)} />.
-              </>
-            )}
-          </p>
-          {heldBytes > 0 ? (
-            <Notice>
-              {formatBytes(heldBytes)} marked Review is kept for{' '}
-              {retentionDays === null ? 'a few days' : `${retentionDays} ${retentionDays === 1 ? 'day' : 'days'}`} so
-              you can undo. That space is freed afterwards, or sooner if you empty it.
-            </Notice>
-          ) : null}
-          {preview.refused.length > 0 ? <RefusedItems refused={preview.refused} /> : null}
-          {adminItems > 0 ? (
-            <Notice
-              action={
-                <Button variant="secondary" onClick={relaunch}>
-                  Relaunch as administrator
-                </Button>
-              }
-            >
-              {adminItems === 1 ? '1 item needs' : `${formatCount(adminItems)} items need`} administrator rights.
-            </Notice>
-          ) : null}
-          {needsAck ? (
-            <Checkbox
-              checked={acknowledged}
-              onCheckedChange={setAcknowledged}
-              label={acknowledgementLabel(preview.items)}
-            />
-          ) : null}
+        <div className="flex flex-col gap-5">
+          <CleanPlan
+            preview={step.preview}
+            selected={selected}
+            drive={driveUse(step.preview.root)}
+            retentionDays={retentionDays}
+            adminChosen={adminChosen}
+            onAdminChosen={(next) => {
+              setAdminChosen(next);
+              // The confirmation was for what was ticked at that moment.
+              setAcknowledged(false);
+            }}
+            ownerOf={ownerOf}
+          />
           {problem !== null ? <Notice variant="warning">{problem}</Notice> : null}
         </div>
       );
       footer = (
         <>
+          {/* Beside the button it unlocks, so it is in view however long the plan is. */}
+          {needsAck ? (
+            <Checkbox
+              checked={acknowledged}
+              onCheckedChange={setAcknowledged}
+              label={acknowledgementLabel(selected)}
+              className="mr-auto"
+            />
+          ) : null}
           <Button ref={safeRef} variant="secondary" onClick={close}>
             Cancel
           </Button>
           <Button
             variant="danger"
-            disabled={preview.items.length === 0 || (needsAck && !acknowledged)}
-            onClick={() => void confirm(preview)}
+            disabled={selected.length === 0 || (needsAck && !acknowledged)}
+            onClick={() => void confirm(step.preview)}
           >
-            Delete {formatBytes(preview.totals.bytes)}
+            {/* The size of some shared items is only known to an administrator. */}
+            Delete{' '}
+            {bytes > 0 || selected.length === 0
+              ? formatBytes(bytes)
+              : `${formatCount(selected.length)} ${selected.length === 1 ? 'item' : 'items'}`}
           </Button>
         </>
       );
       break;
     }
     case 'deleting': {
-      const total = step.preview.totals.items;
-      const done = Math.min(cleanRun?.items.length ?? 0, total);
-      const plannedDone = cleanRun?.items.reduce((sum, item) => sum + item.plannedBytes, 0) ?? 0;
-      const freed = cleanRun?.items.reduce((sum, item) => sum + item.deletedBytes, 0) ?? 0;
-      description = 'Keep Dust open until this finishes.';
+      const done = cleanRun?.items.length ?? 0;
+      // Items for the administrator step come last, so this is all that is left once the others are done.
+      const waiting = adminChosen.size > 0 && done >= selected.length - adminChosen.size && done < selected.length;
+      const { cleanId } = step;
+      description = 'You can minimise Dust. The taskbar shows how far it is.';
       body = (
-        <div role="status" className="flex flex-col gap-3">
-          <p className="text-body">
-            {done === 0
-              ? `Deleting ${formatCount(total)} ${total === 1 ? 'item' : 'items'}. Large folders can take a few minutes.`
-              : `Deleted ${formatCount(done)} of ${formatCount(total)} ${total === 1 ? 'item' : 'items'} · ${formatBytes(freed)} freed`}
-          </p>
-          {/* Weighted by size, so one huge folder does not read as 1 of N done. */}
-          <ProgressBar
-            value={done === 0 ? null : plannedDone / Math.max(step.preview.totals.bytes, 1)}
-            label="Deleting"
-          />
-        </div>
+        <CleanProgress
+          items={selected}
+          run={cleanRun}
+          startedAt={step.startedAt}
+          waiting={waiting}
+          adminCount={adminChosen.size}
+          ownerOf={ownerOf}
+        />
       );
       footer = (
-        <Button variant="danger" loading>
-          Deleting
+        <Button ref={safeRef} variant="secondary" disabled={stopping || waiting} onClick={() => stop(cleanId)}>
+          {stopping ? 'Stopping' : 'Stop'}
         </Button>
       );
       break;
     }
     case 'done':
-      body = <Summary preview={step.preview} report={step.report} drive={step.drive} onRelaunch={relaunch} />;
+      body = <CleanSummary report={step.report} items={selected} drive={step.drive} ownerOf={ownerOf} />;
       footer = (
         <Button ref={safeRef} variant="primary" onClick={onClose}>
           Done
@@ -534,7 +298,8 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
       break;
   }
 
-  const heading = step.kind === 'done' ? 'Cleanup finished' : step.kind === 'deleting' ? 'Deleting…' : title;
+  const finished = step.kind === 'done' && step.report.stopped === true ? 'Cleanup stopped' : 'Cleanup finished';
+  const heading = step.kind === 'done' ? finished : step.kind === 'deleting' ? 'Deleting' : title;
 
   return (
     <Dialog
@@ -545,7 +310,7 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
       dismissible={step.kind !== 'deleting'}
       initialFocus={safeRef}
       footer={footer}
-      className="max-w-xl"
+      className="max-w-2xl"
     >
       {body}
     </Dialog>

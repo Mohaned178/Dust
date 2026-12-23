@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { CategorySummaryRow, ScanProgressPayload } from '../../../src/shared/ipc';
+import type { CategorySummaryRow, FoundPayload, ScanProgressPayload } from '../../../src/shared/ipc';
 
 export type ScanOutcome = { type: 'finished'; status: 'complete' | 'cancelled' } | { type: 'failed'; message: string };
 
@@ -10,6 +10,8 @@ export interface ScanRun {
   startedAt: number | null;
   progress: ScanProgressPayload | null;
   categories: CategorySummaryRow[];
+  /** What was recognised so far, once the drive has been read. */
+  found: FoundPayload | null;
   finalizing: boolean;
   finalizeStep: string | null;
   outcome: ScanOutcome | null;
@@ -36,6 +38,7 @@ function emptyRun(runId: string): ScanRun {
     startedAt: null,
     progress: null,
     categories: [],
+    found: null,
     finalizing: false,
     finalizeStep: null,
     outcome: null,

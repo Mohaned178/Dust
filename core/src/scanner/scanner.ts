@@ -1,7 +1,8 @@
 import { basename } from 'node:path';
-import type { FolderRecord, Marker, ProgressUpdate } from '../model/types';
+import type { FolderRecord, Marker, NotableFile, ProgressUpdate } from '../model/types';
 import type { Enumerator } from './enumerator';
 import { isMtimeTrackedChild, scanDirectory } from './dir-scan';
+import { NotableFileList } from './notable-files';
 
 export interface ScanConfig {
   root: string;
@@ -22,6 +23,7 @@ export interface ScanStats {
   errors: number;
   aborted: boolean;
   markers: Marker[];
+  notableFiles: NotableFile[];
 }
 
 interface ScanState {
@@ -32,6 +34,7 @@ interface ScanState {
   entriesSeen: number;
   aborted: boolean;
   markers: Marker[];
+  notable: NotableFileList;
 }
 
 export function scanTree(config: ScanConfig): ScanStats {
@@ -43,6 +46,7 @@ export function scanTree(config: ScanConfig): ScanStats {
     entriesSeen: 0,
     aborted: false,
     markers: [],
+    notable: new NotableFileList(),
   };
   const rootRecord = scanDir(config.root, true, config, state);
   return {
@@ -52,6 +56,7 @@ export function scanTree(config: ScanConfig): ScanStats {
     errors: state.errors,
     aborted: state.aborted,
     markers: state.markers,
+    notableFiles: state.notable.toArray(),
   };
 }
 
@@ -89,6 +94,7 @@ function scanDir(dir: string, trackMtime: boolean, config: ScanConfig, state: Sc
     state.markers.push(marker);
     config.onMarker?.(marker);
   }
+  for (const file of result.notableFiles) state.notable.add(file);
   for (const linkPath of result.linkPaths) {
     config.onFolder?.({
       path: linkPath,

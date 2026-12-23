@@ -27,10 +27,20 @@ export function createScanWorker(workerData: unknown, options: NodeTransportOpti
 
 export function createNodeWorkerTransport(init: WorkerInit, options: NodeTransportOptions = {}): WorkerTransport {
   const worker = createScanWorker(init, options);
+  // A small scan can finish while some workers are still starting. Terminating
+  // a worker while it loads koffi aborts the whole process (a fatal error
+  // inside the native module), so that waits for the worker's first message.
+  const loaded = new Promise<void>((resolve) => {
+    worker.once('message', () => resolve());
+    worker.once('exit', () => resolve());
+  });
   return {
     postMessage: (command) => worker.postMessage(command),
     onMessage: (handler) => worker.on('message', handler),
     onExit: (handler) => worker.on('exit', (code) => handler(code)),
-    terminate: () => worker.terminate(),
+    terminate: async () => {
+      await loaded;
+      return worker.terminate();
+    },
   };
 }

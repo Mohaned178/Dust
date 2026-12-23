@@ -27,7 +27,7 @@ export function CleanupPage() {
   }, [view]);
 
   return (
-    <div ref={wrapper}>
+    <div ref={wrapper} className="has-[[data-fill]]:h-full">
       <CleanupView />
     </div>
   );

@@ -11,10 +11,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Undo after cleaning** — items marked Review are kept for 3 days instead of deleted, so a clean can be undone from its summary. Home shows how much is kept and until when, with **Empty now**. Settings → Undo after cleaning picks 1, 3, 7 or 30 days. Caches and other items that come back on their own are still deleted right away.
 - **Undo after uninstalling** — review and user-data leftovers from Deep Uninstall go to the same holding area instead of the Recycle Bin, with **Undo** on the summary. The app itself stays uninstalled.
+- **Finds what can be removed from any app** — Dust no longer works from a list of supported apps. It recognises caches, crash files, logs and leftover installers by what the folders contain. Only proof makes an item Safe; a name alone means "take a look first".
+- **Details from the files themselves** — open an item in Clean up to see what is really in it: number of files, dates, the cache format, what the files are by their first bytes, which program crashed and why, or where deleted files came from. Dust reads it when you open it and lists every check with its result, also the ones that raise a doubt.
+- **Stop while cleaning** — a clean can be stopped before the next file. The summary says what was done, what was not started, and which files were in use.
+- **Windows leftovers** — error reports, crash dumps, thumbnail and icon caches, and Windows setup and update logs older than 7 days.
+- **Large files** — your own files of 100 MB or more, in a list of their own. They are never selected for you and never counted as space that can be cleaned. Files that belong to programs, projects or synced folders are left out.
+- **Virtual disks and earlier Windows folders** are shown with their size, but never offered: deleting them could cost you a whole system.
+- **"Needs administrator" items in the Clean dialog** — shared items such as Windows Temp start unticked, and ticking them leads to one Windows prompt.
 
 ### Changed
 
+- **New Clean up screens.** The scan fills a bar of your drive folder by folder and lists items as it recognises them. The results are one sortable, searchable list by program, with a details pane beside it. The removal window shows free space before and after, what is deleted right away and what is kept for undo, and live progress per program, also on the taskbar.
+- **Developer is no longer in the sidebar.** Open it from its tile on Home or from **Developer projects** in Clean up.
+- **Dust starts without asking for administrator rights.** Windows asks only when you choose something shared by everyone on this PC: some clean-up items, shared startup entries, or an app whose own uninstaller needs it. Saying No leaves only that item alone.
+- **Faster scans with less memory** — a small read-only Rust scanner lists the folders. On the reference PC, scanning C: took 2.9 s instead of 6.2 s, with about a quarter of the extra memory. The previous scanner takes over if it cannot run.
+- **Smaller** — the installer went from 144 MB to 104 MB, and the installed app from 555 MB to 328 MB.
+- **Temp files changed in the last 24 hours are kept**, because a running app or installer may still need them.
+- Quick clean takes only safe items that need no administrator. Without a scan it covers Temp, the Recycle Bin and Windows leftovers.
+- The categories are now Temporary files, Recycle Bin, Caches, and Logs and crash files. Saved scans keep working, but caches found by the old rules need a new scan.
 - The acknowledgement before a clean now reads "I have checked the items marked Review" unless the plan includes the Recycle Bin, which still cannot be undone.
+
+### Fixed
+
+- Clean up and Home no longer say "Some very deep folders were not checked" after a restart. Every folder is checked; only the saved folder view is shortened.
+- **A crash when several small scans ran close together**, as in Quick clean.
+- **Safer deleting** — a folder swapped for a link while a clean is running can no longer lead Dust to files outside it.
+- Personal folders that were moved, for example Documents on another drive, are protected in their new place.
 
 ## [2.0.1] - 2026-10-09
 

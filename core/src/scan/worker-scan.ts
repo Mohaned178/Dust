@@ -43,6 +43,7 @@ export function scanTask(taskPath: string, isRoot: boolean, ctx: WorkerScanConte
       newestMtimeMs: result.newestMtimeMs,
       partial: result.partial,
       childDirs: result.childDirs,
+      ...(result.notableFiles.length > 0 && { notableFiles: result.notableFiles }),
     });
 
     budget -= result.entryCount;

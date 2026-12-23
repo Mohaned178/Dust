@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { lstatSync, rmdirSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { deletePathTree } from '../cleaner/executor';
 import { stageManyToRecycleBin, stageToRecycleBin } from '../cleaner/recycle';
 import type { HoldingStore } from '../cleaner/holding';
@@ -10,6 +10,9 @@ import type { Journal } from './journal';
 import { assertUninstallTarget, defaultUninstallParents } from './path-policy';
 import type { UninstallTargetOptions } from './path-policy';
 import { missingAcknowledgements } from './plan';
+import { machineFolders } from '../system/machine-folders';
+import { launchProgram } from '../system/shell-launch';
+import type { ProgramLauncher } from '../system/shell-launch';
 import { ProcessTreeTracker, listProcesses } from './process-tree';
 import type { ProcessEntry } from './process-tree';
 import type { VerifyResult } from './verify';
@@ -31,6 +34,8 @@ export interface UninstallerRunInput {
   argv: string[];
   cwd?: string;
   quiet: boolean;
+  /** The app belongs to the whole PC and Dust itself has no administrator rights. */
+  needsAdmin: boolean;
   shouldStopWaiting: () => boolean;
   onSpawned: (pid: number | null) => void;
 }
@@ -38,6 +43,8 @@ export interface UninstallerRunInput {
 export interface UninstallerRunOutcome {
   exitCode: number | null;
   skippedWaiting: boolean;
+  /** The user answered No to the Windows prompt, so the uninstaller never ran. */
+  declined?: boolean;
 }
 
 export type UninstallerRunner = (input: UninstallerRunInput) => Promise<UninstallerRunOutcome>;
@@ -234,6 +241,8 @@ const TREE_POLL_MS = 1_000;
 export interface UninstallerRunnerDeps {
   spawnProcess?: typeof spawn;
   listProcesses?: () => ProcessEntry[] | null;
+  /** Starts what a program without administrator rights cannot start itself. Windows shows its prompt. */
+  launch?: ProgramLauncher;
   pollMs?: number;
 }
 
@@ -244,7 +253,40 @@ export function createUninstallerRunner(runnerDeps: UninstallerRunnerDeps = {}):
   const spawnProcess = runnerDeps.spawnProcess ?? spawn;
   const snapshot = runnerDeps.listProcesses ?? listProcesses;
   const pollMs = runnerDeps.pollMs ?? TREE_POLL_MS;
+  const launch = runnerDeps.launch ?? launchProgram;
+
+  async function runThroughWindows(input: UninstallerRunInput, elevate: boolean): Promise<UninstallerRunOutcome> {
+    // With administrator rights, Windows Installer is named in full, so no other program of that name can be found first.
+    const windowsDir = input.command.kind === 'msi' ? machineFolders()?.windowsDir : undefined;
+    const result = await launch({
+      file: windowsDir === undefined ? input.command.executable : join(windowsDir, 'System32', 'msiexec.exe'),
+      args: input.argv,
+      directory: input.cwd ?? windowsDir ?? '',
+      elevate,
+      hidden: input.quiet,
+    });
+    if (result.status === 'declined') return { exitCode: null, skippedWaiting: false, declined: true };
+    if (result.status === 'failed') return { exitCode: null, skippedWaiting: false };
+    const { process: launched } = result;
+    input.onSpawned(launched.pid);
+    const tracker = launched.pid === null ? null : new ProcessTreeTracker(launched.pid);
+    try {
+      for (;;) {
+        const processes = tracker === null ? null : snapshot();
+        const running = processes !== null && tracker!.update(processes);
+        const exitCode = launched.exitCode();
+        if (input.shouldStopWaiting()) return { exitCode, skippedWaiting: true };
+        if (exitCode !== null && !running) return { exitCode, skippedWaiting: false };
+        await new Promise((resolve) => setTimeout(resolve, pollMs));
+      }
+    } finally {
+      launched.close();
+    }
+  }
+
   return (input) => {
+    // Windows Installer only asks for rights in its own window, so without one it would simply fail.
+    if (input.needsAdmin && input.quiet && input.command.kind === 'msi') return runThroughWindows(input, true);
     const child = spawnProcess(input.command.executable, input.argv, {
       cwd: input.cwd,
       windowsHide: input.quiet,
@@ -278,7 +320,18 @@ export function createUninstallerRunner(runnerDeps: UninstallerRunnerDeps = {}):
         if (processes === null || !tracker!.update(processes)) finish({ exitCode, skippedWaiting: false });
       };
       const timer = setInterval(check, pollMs);
-      child.once('error', () => finish({ exitCode: null, skippedWaiting: false }));
+      child.once('error', (error: NodeJS.ErrnoException) => {
+        if (settled) return;
+        // Windows answers this way when the uninstaller itself asks for administrator rights. The Windows shell can
+        // start it, with the prompt that the uninstaller asks for.
+        if (error.code !== 'EACCES' || child.pid !== undefined) {
+          finish({ exitCode: null, skippedWaiting: false });
+          return;
+        }
+        settled = true;
+        clearInterval(timer);
+        resolve(runThroughWindows(input, false));
+      });
       child.once('exit', (code) => {
         exitCode = code;
         exited = true;
@@ -434,9 +487,14 @@ export async function executeRemoval(
         argv,
         cwd: cwdFor(uninstaller.command.executable),
         quiet: useSilent,
+        needsAdmin: uninstaller.requiresAdmin && !request.elevated,
         shouldStopWaiting: () => deps.shouldStopWaiting?.() === true,
         onSpawned: (pid) => emit({ type: 'uninstaller-started', pid, argv }),
       });
+      if (outcome.declined === true) {
+        uninstallerReport.ran = false;
+        uninstallerReport.skippedReason = 'declined';
+      }
       uninstallerReport.exitCode = outcome.exitCode;
       uninstallerReport.skippedWaiting = outcome.skippedWaiting;
       uninstallerReport.finishedAt = now();
@@ -494,7 +552,9 @@ export async function executeRemoval(
     phase('verify', 'skipped');
   }
 
-  const stoppedForUninstaller = uninstallerReport.ran && uninstallerReport.skippedWaiting;
+  // Removing the files of an app that is still installed would leave it broken.
+  const stoppedForUninstaller =
+    (uninstallerReport.ran && uninstallerReport.skippedWaiting) || uninstallerReport.skippedReason === 'declined';
 
   if (selectedLeftovers.length > 0 && !stoppedForUninstaller) {
     phase('files', 'started');

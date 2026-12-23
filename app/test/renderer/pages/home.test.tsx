@@ -50,7 +50,7 @@ function categories(
   };
 }
 
-const CLEANABLE = [row('temp', 1.9), row('app-caches', 1.1), row('recycle-bin', 0.8), row('npm-cache', 0.4)];
+const CLEANABLE = [row('temp', 1.9), row('app-caches', 1.1), row('recycle-bin', 0.8), row('logs', 0.4)];
 
 /** A Home tile, found by its title so the sidebar's buttons are not in the way. */
 function tile(title: string): HTMLElement {
@@ -87,6 +87,20 @@ describe('Home hero', () => {
     await user.click(screen.getByRole('button', { name: 'Choose what to clean' }));
     expect(useNavStore.getState().page).toBe('cleanup');
     expect(useNavStore.getState().params.cleanup).toEqual({ view: 'results', root: 'C:\\' });
+  });
+
+  it('counts only what Quick clean takes', async () => {
+    renderHome({
+      getResultCategories: async () =>
+        categories([
+          { ...row('app-caches', 9), quickBytes: 2 * GB },
+          { ...row('logs', 3), quickBytes: 0 },
+          { ...row('recycle-bin', 1), quickBytes: GB },
+          { ...row('npm-projects', 7), quickBytes: 0 },
+        ]),
+    });
+    expect(await screen.findByRole('heading', { level: 2, name: /can be freed$/ })).toHaveTextContent('3.0 GB');
+    expect(screen.queryByRole('button', { name: /^Logs and crash files/ })).not.toBeInTheDocument();
   });
 
   it('jumps to a category from the legend', async () => {

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AggregateTree } from '../src/model/tree';
 import { createInventoryRules } from '../src/rules/inventory';
 import { scopeRuleToRoot } from '../src/rules/scope';
@@ -82,6 +82,7 @@ describe('inventory root scoping', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     fixture.cleanup();
   });
 
@@ -112,6 +113,7 @@ describe('inventory root scoping', () => {
   });
 
   it('keeps matches on the scanned volume', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 48 * 60 * 60 * 1000 });
     const temp = fixture.dir('temp');
     fixture.file('temp/a.tmp', 'x');
     const rules = createInventoryRules(envFor(), {

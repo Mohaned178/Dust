@@ -1,5 +1,11 @@
 import type { ProjectRecord } from '../projects/types';
+import type { MatchAbout } from '../rules/about';
+import type { Recovery } from '../rules/types';
 
+/**
+ * Bump when an older saved scan would be read wrongly. Optional fields do not need it: a scan saved without them still
+ * loads, and RULES_VERSION already tells the user to scan again when the rules changed.
+ */
 export const SNAPSHOT_SCHEMA_VERSION = 2;
 
 export type ScanStatus = 'complete' | 'cancelled';
@@ -38,10 +44,17 @@ export interface SnapshotMatch {
   bytes: number;
   grade: 'safe' | 'review';
   evidence: string;
+  /** What it is. Unset in older scans. A newer Dust can have saved a kind this version does not know. */
+  about?: MatchAbout;
   origin?: 'detected';
+  /** Only an administrator can delete this. Unset: decided from the path. */
+  adminRequired?: boolean;
+  /** What brings it back. Unset in scans saved before this was kept: looked up from the rule id. */
+  recovery?: Recovery;
 }
 
-export type SnapshotFindingKind = 'curated-leftover' | 'app-matched' | 'app-leftover' | 'unrecognized';
+export type SnapshotFindingKind =
+  'curated-leftover' | 'app-matched' | 'app-leftover' | 'unrecognized' | 'virtual-disk' | 'old-windows';
 
 export interface SnapshotFinding {
   path: string;
@@ -160,8 +173,28 @@ function isSnapshotMatch(value: unknown): boolean {
     isFiniteNumber(value.bytes) &&
     (value.grade === 'safe' || value.grade === 'review') &&
     typeof value.evidence === 'string' &&
-    (value.origin === undefined || value.origin === 'detected')
+    (value.origin === undefined || value.origin === 'detected') &&
+    (value.adminRequired === undefined || typeof value.adminRequired === 'boolean') &&
+    (value.recovery === undefined || isRecovery(value.recovery)) &&
+    (value.about === undefined || isAbout(value.about))
   );
+}
+
+function isAbout(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.kind === 'string' &&
+    (value.files === undefined || isFiniteNumber(value.files)) &&
+    (value.newestMs === undefined || isFiniteNumber(value.newestMs)) &&
+    (value.types === undefined || isStringArray(value.types))
+  );
+}
+
+function isRecovery(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  return value.kind === 'regenerate'
+    ? typeof value.command === 'string'
+    : value.kind === 'junk' && typeof value.reason === 'string';
 }
 
 function isSnapshotFinding(value: unknown): boolean {
@@ -172,7 +205,9 @@ function isSnapshotFinding(value: unknown): boolean {
     (value.kind === 'curated-leftover' ||
       value.kind === 'app-matched' ||
       value.kind === 'app-leftover' ||
-      value.kind === 'unrecognized') &&
+      value.kind === 'unrecognized' ||
+      value.kind === 'virtual-disk' ||
+      value.kind === 'old-windows') &&
     (value.grade === 'safe' || value.grade === 'review') &&
     typeof value.label === 'string' &&
     typeof value.reason === 'string'

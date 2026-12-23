@@ -82,6 +82,7 @@ describe('registerIpcHandlers', () => {
         },
         relaunchElevated: async () => {
           relaunched.push(1);
+          return 'declined';
         },
       },
     );
@@ -125,7 +126,7 @@ describe('registerIpcHandlers', () => {
     await registrar.invoke(IPC.revealPath, 'T:\\Temp');
     expect(revealed).toEqual(['T:\\Temp']);
 
-    await registrar.invoke(IPC.relaunchElevated);
+    expect(await registrar.invoke(IPC.relaunchElevated)).toBe('declined');
     expect(relaunched).toEqual([1]);
 
     unsubscribe();
@@ -143,7 +144,7 @@ describe('registerIpcHandlers', () => {
       },
       {
         revealPath: async () => {},
-        relaunchElevated: async () => {},
+        relaunchElevated: async () => 'started' as const,
       },
     );
 
@@ -178,7 +179,7 @@ describe('registerIpcHandlers', () => {
     host.dispose();
   });
 
-  it('routes startup list, disable, enable and the launch hint through the host', async () => {
+  it('routes startup list, disable and enable through the host', async () => {
     const startup = {
       list: vi.fn(async () => ({
         ok: true as const,
@@ -208,13 +209,11 @@ describe('registerIpcHandlers', () => {
     };
     const { host } = makeHost(new FakeSession({ root: 'T:\\' }), { startup });
     const registrar = new FakeRegistrar();
-    const hint = { open: true, notice: { entryId: 'a1b2c3d4e5f60718', name: 'Discord', to: 'disabled' as const } };
     const unsubscribe = registerIpcHandlers(
       registrar,
       host,
       { send: () => {} },
-      { revealPath: async () => {}, relaunchElevated: async () => {} },
-      () => hint,
+      { revealPath: async () => {}, relaunchElevated: async () => 'started' as const },
     );
 
     expect(await registrar.invoke(IPC.startupList)).toMatchObject({ ok: true });
@@ -228,7 +227,6 @@ describe('registerIpcHandlers', () => {
       reason: 'not-found',
       message: 'This startup entry no longer exists.',
     });
-    expect(await registrar.invoke(IPC.startupHint)).toEqual(hint);
 
     unsubscribe();
     host.dispose();
@@ -255,7 +253,7 @@ describe('registerIpcHandlers', () => {
       new FakeRegistrar(),
       host,
       { send: (channel, payload) => sent.push({ channel, payload }) },
-      { revealPath: async () => {}, relaunchElevated: async () => {} },
+      { revealPath: async () => {}, relaunchElevated: async () => 'started' as const },
     );
     const event: StartupDetailsEvent = { details: [{ id: 'a1', publisher: 'Acme', iconDataUrl: null }] };
 
@@ -303,8 +301,7 @@ describe('registerIpcHandlers', () => {
       registrar,
       host,
       { send: () => {} },
-      { revealPath: async () => {}, relaunchElevated: async () => {} },
-      () => null,
+      { revealPath: async () => {}, relaunchElevated: async () => 'started' as const },
       () => hint,
     );
 
@@ -349,7 +346,7 @@ describe('registerIpcHandlers', () => {
       registrar,
       host,
       { send: () => {} },
-      { revealPath: async () => {}, relaunchElevated: async () => {} },
+      { revealPath: async () => {}, relaunchElevated: async () => 'started' as const },
     );
 
     await expect(registrar.invoke(IPC.systemInfoGet, true)).resolves.toEqual(snapshot);

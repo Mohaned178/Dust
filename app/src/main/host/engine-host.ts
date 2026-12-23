@@ -2,21 +2,25 @@ import { randomUUID } from 'node:crypto';
 import {
   AggregateTree,
   Cleaner,
-  DISCOVERY_RULE_ID,
+  DETECTED_RULES,
   PlanTokenError,
   RULES_VERSION,
   ScanSession,
   buildSnapshot,
+  aboutMatch,
   classifyProjects,
+  createOwners,
+  projectPlaces,
   createExternalPredicate,
   createInventoryRules,
   createNodeFsProbe,
-  curatedCacheFindings,
   defaultRecycleBinEnumeration,
   defaultRuleEnv,
   defaultWorkersForVolume,
-  discoverCaches,
+  detectRemovable,
+  findSpaceNotes,
   getVolumeUsageAsync,
+  inspectItem as inspectItemOnDisk,
   listInstalledApps,
   listVolumesAsync,
   pruneSnapshotAfterCleanup,
@@ -29,8 +33,13 @@ import type {
   CleanupPlan,
   CleanupReport as CoreCleanupReport,
   FolderRecord,
+  GuardOptions,
   InstalledAppsSnapshot,
+  ItemOwner,
+  ItemResult,
+  MatchAbout,
   Marker,
+  PlanItem,
   ProjectOptions,
   ProjectRecord,
   RecycleBinInfo,
@@ -59,12 +68,15 @@ import type {
   CleanScope,
   DashboardState,
   DevCleanupState,
+  FoundItem,
+  InspectItemResult,
   RecentlyCleanedProject,
   ResultMatch,
   ResultRow,
   ResultsCategoriesState,
   ResultsState,
   ScanEvent,
+  ScanProgressPayload,
   SetPinResult,
   StartAnalyzeResult,
   StartupDetailsEvent,
@@ -83,9 +95,10 @@ import type {
   ResultsSearchOptions,
   ResultsSearchResult,
   ResultsSummaryState,
+  SpaceNote,
 } from '../../shared/ipc';
 import type { StartupService } from './startup';
-import { createUninstallService } from './uninstall';
+import { createUninstallService, iconPathOf } from './uninstall';
 import type { UninstallService, UninstallServiceDeps } from './uninstall';
 import { aggregateCategories, collectRuleMatches } from './analyze';
 import type { RuleMatchWithRule } from './analyze';
@@ -93,6 +106,8 @@ import { buildDashboardState } from './dashboard';
 import type { SnapshotStoreLike } from './volume-store';
 import { instrument, instrumentAsync } from './instrument';
 import { ScanLock } from './scan-lock';
+import { cleanableBytes } from '../../shared/categories';
+import { AreaTally } from './areas';
 import { ThrottledEmitter } from './throttler';
 import { createVolumeCache } from './volumes';
 import { createSystemInfoService } from './system-info';
@@ -107,11 +122,13 @@ import {
   summarizeCategories,
   toResultRow,
 } from './results';
-import type { ResultsEnv } from './results';
 import { folderChildren, searchRows, topContributors } from './results-index';
-import { applyCleanReport } from './cleanup-rows';
+import { applyCleanReport, isItemGone } from './cleanup-rows';
+import { withQuickBytes } from './quick-figure';
 import {
+  canonicalKey,
   isUnderAny,
+  needsHelper,
   samePath,
   scopeRules,
   snapshotRules,
@@ -120,6 +137,9 @@ import {
   toCleanPreview,
   toCleanReport,
 } from './cleanup';
+import type { CleanupEnv } from './cleanup';
+import { adminItemResults, withAdminResults } from './admin-clean';
+import type { ElevatedTasks, MachineCleanOutcome } from '../elevated/tasks';
 import { groupDevProjects, projectNameOf, toDevProjects } from './dev-cleanup';
 import { measureDirectories } from './targeted';
 
@@ -133,6 +153,8 @@ export interface ScanSessionLike {
 export interface EngineHostDeps {
   store: SnapshotStoreLike;
   workerPath?: string;
+  /** Where dust-scan.exe is. Without it, or when it fails, the TypeScript scanner runs. */
+  nativeScannerPath?: string;
   pool?: SessionOptions['pool'];
   env?: RuleEnv;
   systemRoot?: string;
@@ -159,6 +181,10 @@ export interface EngineHostDeps {
   quickRoot?: () => string;
   listInstalledApps?: () => Promise<InstalledAppsSnapshot>;
   startup?: StartupService;
+  /** Dust itself runs as administrator. */
+  elevated?: boolean;
+  /** Cleans items that need an administrator, after one Windows prompt. */
+  cleanMachineItems?: ElevatedTasks['cleanMachineItems'];
   systemInfo?: SystemInfoService;
   systemHardwareCacheFile?: string;
   uninstall?: UninstallService;
@@ -176,8 +202,12 @@ export interface EngineHost {
   getResultsSummary(root: string): ResultsSummaryState;
   getFolderChildren(root: string, path: string, options?: FolderChildrenOptions): FolderChildrenResult;
   searchResults(root: string, query: string, options?: ResultsSearchOptions): ResultsSearchResult;
+  getItemOwners(paths: readonly string[]): Promise<ItemOwner[]>;
+  inspectItem(root: string, path: string): Promise<InspectItemResult>;
+  getAppIcons(appIds: readonly string[]): Promise<Record<string, string>>;
   previewClean(request: CleanPreviewRequest): Promise<CleanPreviewResult>;
   executeClean(request: CleanExecuteRequest): Promise<CleanExecuteResult>;
+  stopClean(cleanId: string): void;
   getDevCleanup(root: string): DevCleanupState;
   setPin(path: string, pinned: boolean): SetPinResult;
   getStartup(): Promise<StartupListResult>;
@@ -198,11 +228,13 @@ export interface EngineHost {
   dispose(): void;
 }
 
-function guardEnv(env: RuleEnv, dustInstallPath?: string): ResultsEnv {
+function guardEnv(env: RuleEnv, dustInstallPath?: string): GuardOptions {
   return {
     systemRoot: env.windowsDir || undefined,
     programData: env.programData || undefined,
     userProfile: env.userProfile || undefined,
+    localAppData: env.localAppData || undefined,
+    tempRoots: env.temp ? [env.temp] : [],
     dustInstallPath,
   };
 }
@@ -239,6 +271,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
   const listeners = new Set<(event: ScanEvent) => void>();
   const lock = new ScanLock();
   const guard = guardEnv(env, deps.dustInstallPath);
+  const cleanupEnv: CleanupEnv = { windowsDir: env.windowsDir || undefined, guard, elevated: deps.elevated };
   const streamLiveRows = deps.streamLiveRows ?? true;
   let disposed = false;
   let prewarmScheduled = false;
@@ -248,6 +281,8 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
   function yieldToEventLoop(): Promise<void> {
     return new Promise((resolve) => setImmediate(resolve));
   }
+
+  const native: SessionOptions['native'] = deps.nativeScannerPath ? { exePath: deps.nativeScannerPath } : undefined;
 
   function poolForVolume(volume: VolumeInfo): SessionOptions['pool'] {
     if (deps.pool !== undefined) return deps.pool;
@@ -285,6 +320,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     root: string;
     tree: AggregateTree;
     markers: Marker[];
+    notableFiles: ScanResult['notableFiles'];
     probe: RuleContext['probe'];
     rules: Rule[];
     projects: ProjectRecord[];
@@ -296,6 +332,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
   let recentlyCleaned: RecentlyCleanedProject[] = [];
   const snapshotResultsCache = new WeakMap<SnapshotData, ResultsState>();
   const pendingPlans = new Map<string, PendingPlan>();
+  let activeClean: { cleanId: string; stop: AbortController } | null = null;
   const unavailableStartupMessage = 'Startup Manager is only available on Windows.';
   const startupService: StartupService = deps.startup ?? {
     list: async () => ({ ok: false, message: unavailableStartupMessage }),
@@ -353,7 +390,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
           ? {
               root: lastResults.root,
               finishedAt: lastResults.finishedAt,
-              reclaimableBytes: lastResults.categories.reduce((sum, row) => sum + row.bytes, 0),
+              reclaimableBytes: cleanableBytes(lastResults.categories),
             }
           : null,
     });
@@ -405,6 +442,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         root: lastRun.root,
         tree: lastRun.tree,
         markers: lastRun.markers,
+        notableFiles: lastRun.notableFiles,
         probe: lastRun.probe,
         projects: lastRun.projects,
         installs: lastRun.installs,
@@ -440,7 +478,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       { recycleBin: { enumerate: () => defaultRecycleBinEnumeration() } },
     );
     const actions = new Map(rules.map((rule) => [rule.id, rule.action.kind]));
-    const discovery = await collectRuleMatches(scopeRules(rules, 'quick', []), {
+    const discovery = await collectRuleMatches(scopeRules(rules, 'quick', [], cleanupEnv), {
       root,
       tree: new AggregateTree(),
       markers: [],
@@ -462,6 +500,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         const session = createSession({
           root: path,
           pool: deps.pool ?? (deps.workerPath ? { workerPath: deps.workerPath } : false),
+          native,
           onProgress: (update) => {
             emit({
               type: 'quick-clean-progress',
@@ -542,7 +581,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         };
       }
       const selection = scope === 'quick' ? [] : request.paths;
-      const plan = await cleaner.preview(scopeRules(base.rules, scope, selection), base.ctx);
+      const plan = await cleaner.preview(scopeRules(base.rules, scope, selection, cleanupEnv), base.ctx);
       if (quick && quickCancelRequested) throw new Error('Quick clean cancelled');
       if (plan.items.length === 0) {
         return { ok: false, reason: 'empty-selection', message: 'Nothing to clean here' };
@@ -550,9 +589,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       pendingPlans.set(plan.id, { plan, scope, root: base.root, selection: [...selection] });
       return {
         ok: true,
-        preview: toCleanPreview(plan, base.source, base.root, base.scanAgeMs, {
-          windowsDir: env.windowsDir || undefined,
-        }),
+        preview: toCleanPreview(plan, base.source, base.root, base.scanAgeMs, cleanupEnv),
       };
     } catch (error) {
       return { ok: false, reason: 'failed', message: messageOf(error) };
@@ -582,9 +619,8 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         matches: lastResults.matches.flatMap((match) => {
           const item = cleaned.get(pathKey(match.path));
           if (item === undefined) return [match];
-          if (item.status === 'done' || item.status === 'already-gone') return [];
-          if (item.status === 'partial') return [{ ...match, bytes: Math.max(match.bytes - item.deletedBytes, 0) }];
-          return [match];
+          if (isItemGone(item)) return [];
+          return [{ ...match, bytes: Math.max(match.bytes - item.deletedBytes - item.heldBytes, 0) }];
         }),
         categories: summarizeCategories(subtractCategories(baseCategories, report)),
       };
@@ -625,35 +661,136 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     }
   }
 
+  /** Never throws: what was cleaned before this step has to be reported, whatever happens to the helper. */
+  async function cleanWithHelper(items: readonly PlanItem[]): Promise<MachineCleanOutcome> {
+    const nothing: MachineCleanOutcome = { end: 'not-started', results: items.map(() => null) };
+    try {
+      return (await deps.cleanMachineItems?.(items.map(({ ruleId, path }) => ({ ruleId, path })))) ?? nothing;
+    } catch {
+      return nothing;
+    }
+  }
+
   async function executeClean(request: CleanExecuteRequest): Promise<CleanExecuteResult> {
     const pending = pendingPlans.get(request.planId);
     if (!pending) return { ok: false, reason: 'unknown-plan' };
     const acquired = lock.acquire('quick-clean', pending.root, now());
     if (!acquired.ok) return { ok: false, reason: 'busy', running: acquired.holder.kind };
+    const stop = new AbortController();
+    activeClean = { cleanId: request.cleanId, stop };
+    const progress = new ThrottledEmitter<ScanEvent>((event) => emit(event), {
+      intervalMs: deps.progressIntervalMs ?? 100,
+    });
+    const done = { itemPath: '', currentPath: '', files: 0, bytes: 0, plannedBytes: 0 };
+    const pushProgress = (): void =>
+      progress.push({ type: 'clean-progress', cleanId: request.cleanId, progress: { ...done } });
     try {
+      const reportItem = (result: ItemResult): void =>
+        emit({ type: 'clean-item', cleanId: request.cleanId, item: toCleanItemResult(pending.plan, result) });
+      // Items that need an administrator are only cleaned when the user ticked them, after everything else.
+      const adminItems = pending.plan.items.filter((item) => needsHelper(item, cleanupEnv));
+      const ticked = new Set((request.adminPaths ?? []).map(canonicalKey));
+      const chosen = adminItems.filter((item) => ticked.has(canonicalKey(item.path)));
+      const acknowledged = new Set((request.acknowledge ?? []).map(canonicalKey));
+      if (chosen.some((item) => item.grade === 'review' && !acknowledged.has(canonicalKey(item.path)))) {
+        return { ok: false, reason: 'unacknowledged-review' };
+      }
+      const running = pending.plan.items.filter((item) => !adminItems.includes(item) || chosen.includes(item));
+      done.plannedBytes = running.reduce((sum, item) => sum + item.bytes, 0);
       let coreReport: CoreCleanupReport;
       try {
         coreReport = await cleaner.execute(request.planId, {
           acknowledge: request.acknowledge,
-          onItem: (result) =>
-            emit({
-              type: 'clean-item',
-              cleanId: request.cleanId,
-              item: toCleanItemResult(pending.plan, result),
-            }),
+          skip: adminItems.map((item) => item.path),
+          onStart: (item) => {
+            done.itemPath = item.path;
+            done.currentPath = item.path;
+            pushProgress();
+          },
+          onFile: (path, bytes) => {
+            done.currentPath = path;
+            done.files += 1;
+            done.bytes += bytes;
+            pushProgress();
+          },
+          signal: stop.signal,
+          onItem: reportItem,
         });
       } catch (error) {
         if (error instanceof PlanTokenError) return { ok: false, reason: error.code };
         return { ok: false, reason: 'failed', message: messageOf(error) };
       }
+      progress.flush();
       pendingPlans.delete(request.planId);
+      if (chosen.length > 0 && stop.signal.aborted) coreReport = { ...coreReport, stopped: true };
+      else if (chosen.length > 0) {
+        const results = adminItemResults(chosen, await cleanWithHelper(chosen));
+        results.forEach(reportItem);
+        coreReport = withAdminResults(coreReport, results, now());
+      }
       const remaining = applyCleanupEffects(pending, coreReport);
       const report = toCleanReport(pending.plan, pending.scope, pending.root, coreReport, remaining);
       if (pending.scope === 'dev') recordRecentlyCleaned(pending, report);
       emit({ type: 'cleaned', cleanId: request.cleanId, root: pending.root });
       return { ok: true, report };
     } finally {
+      progress.cancel();
+      emit({ type: 'clean-ended', cleanId: request.cleanId });
+      activeClean = null;
       lock.release();
+    }
+  }
+
+  function stopClean(cleanId: string): void {
+    if (activeClean?.cleanId === cleanId) activeClean.stop.abort();
+  }
+
+  /** The programs known from the last scan, or the saved list. */
+  async function knownApps(): Promise<InstalledAppsSnapshot['apps']> {
+    if (lastRun?.installs !== undefined) return lastRun.installs.apps;
+    return (await installsSource().catch((): InstalledAppsSnapshot => ({ apps: [], trusted: false }))).apps;
+  }
+
+  async function getItemOwners(paths: readonly string[]): Promise<ItemOwner[]> {
+    return paths.map(createOwners(env, await knownApps()));
+  }
+
+  async function getAppIcons(appIds: readonly string[]): Promise<Record<string, string>> {
+    const loadIcon = deps.uninstallDeps?.loadIcon;
+    const icons: Record<string, string> = {};
+    if (loadIcon === undefined) return icons;
+    const wanted = new Set(appIds);
+    const queue = (await knownApps()).filter((app) => wanted.has(app.id));
+    const worker = async (): Promise<void> => {
+      for (let app = queue.shift(); app !== undefined; app = queue.shift()) {
+        const path = iconPathOf(app.displayIcon);
+        const icon = path === null ? null : await loadIcon(path).catch(() => null);
+        if (icon !== null) icons[app.id] = icon;
+      }
+    };
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    return icons;
+  }
+
+  /** What the last scan or an open plan says about a path, or null when Dust never offered it. */
+  function offeredAbout(root: string, path: string): { about: MatchAbout | undefined } | null {
+    const key = pathKey(path);
+    const loaded = deps.store.load(root);
+    const offered = [
+      ...(lastResults !== null && sameRoot(lastResults.root, root) ? lastResults.matches : []),
+      ...(loaded.kind === 'ok' && sameRoot(loaded.snapshot.root, root) ? loaded.snapshot.matches : []),
+      ...[...pendingPlans.values()].flatMap((pending) => pending.plan.items),
+    ].find((match) => pathKey(match.path) === key);
+    return offered === undefined ? null : { about: aboutMatch(offered.ruleId, offered.path, offered.about) };
+  }
+
+  async function inspectItem(root: string, path: string): Promise<InspectItemResult> {
+    const offered = offeredAbout(root, path);
+    if (offered === null) return { ok: false, reason: 'not-listed' };
+    try {
+      return { ok: true, inspection: await inspectItemOnDisk({ path, kind: offered.about?.kind }, { env, now }) };
+    } catch {
+      return { ok: false, reason: 'failed' };
     }
   }
 
@@ -702,11 +839,11 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
   }
 
   function disableStartup(id: string): Promise<StartupToggleResult> {
-    return startupService.disable(id);
+    return startupService.disable(id, { ask: true });
   }
 
   function enableStartup(id: string): Promise<StartupToggleResult> {
-    return startupService.enable(id);
+    return startupService.enable(id, { ask: true });
   }
 
   function getSystemInfo(force = false): Promise<SystemInfoStatic> {
@@ -753,22 +890,27 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     return error instanceof Error ? error.message : String(error);
   }
 
-  function capturedDiscoveryRule(matches: RuleMatchWithRule[]): Rule {
-    return {
-      id: DISCOVERY_RULE_ID,
-      category: 'app-caches',
-      title: 'Detected caches',
+  /** What detection found, as rules, so the live plan offers exactly what the scan showed. */
+  function capturedDetectedRules(matches: RuleMatchWithRule[]): Rule[] {
+    return Object.values(DETECTED_RULES).map(({ id, category, title }) => ({
+      id,
+      category,
+      title,
       action: { kind: 'delete-path' },
       match: () =>
-        matches.map((match) => ({
-          path: match.path,
-          bytes: match.bytes,
-          grade: match.grade,
-          recovery: match.recovery,
-          evidence: match.evidence,
-          origin: match.origin,
-        })),
-    };
+        matches
+          .filter((match) => match.ruleId === id)
+          .map((match) => ({
+            path: match.path,
+            bytes: match.bytes,
+            grade: match.grade,
+            recovery: match.recovery,
+            evidence: match.evidence,
+            about: match.about,
+            origin: match.origin,
+            adminRequired: match.adminRequired,
+          })),
+    }));
   }
 
   async function startAnalyze(volume: string): Promise<StartAnalyzeResult> {
@@ -802,6 +944,19 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     });
     const liveRows: ResultRow[] = [];
     const deferredRecords: FolderRecord[] = [];
+    const areas = new AreaTally(targetRoot);
+    let lastProgress: ScanProgressPayload | null = null;
+    /** The figures of the finished reading. A scanner that hands over its folders at the end has no areas before. */
+    const finalProgress = (result: ScanResult): void => {
+      if (lastProgress === null) return;
+      const { filesScanned, bytesSeen } = result;
+      const found = areas.largest(12);
+      progress.push({
+        type: 'progress',
+        runId,
+        progress: { ...lastProgress, filesScanned, bytesSeen, ...(found.length === 0 ? {} : { areas: found }) },
+      });
+    };
     let lastCategoryRun = 0;
     let categoryRunning = false;
     let liveEnded = false;
@@ -832,6 +987,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       if (liveEnded) return;
       instrument('tree.live.addFolder', () => {
         liveTree.addFolder(record);
+        areas.add(record);
       });
       if (!streamLiveRows) {
         // Rows are built once at the end instead: nothing shows them during
@@ -901,22 +1057,21 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       session = createSession({
         root: volume,
         pool: poolForVolume(target),
+        native,
         tree: liveTree,
         onFolder: onLiveFolder,
         onMarker: (marker) => liveMarkers.push(marker),
         onProgress: (update) => {
-          progress.push({
-            type: 'progress',
-            runId,
-            progress: {
-              filesScanned: update.filesScanned,
-              bytesSeen: update.bytesSeen,
-              currentPath: update.currentPath,
-              dirsCompleted: update.dirsCompleted,
-              errors: update.errors,
-              elapsedMs: Math.max(now() - startedAt, 0),
-            },
-          });
+          lastProgress = {
+            filesScanned: update.filesScanned,
+            bytesSeen: update.bytesSeen,
+            currentPath: update.currentPath,
+            dirsCompleted: update.dirsCompleted,
+            errors: update.errors,
+            elapsedMs: Math.max(now() - startedAt, 0),
+            areas: update.areas ?? areas.largest(12),
+          };
+          progress.push({ type: 'progress', runId, progress: lastProgress });
         },
       });
     } catch (error) {
@@ -943,6 +1098,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       runId,
       startedAt,
       progress,
+      finalProgress,
       settle,
       rules,
       probe,
@@ -960,6 +1116,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     runId: string;
     startedAt: number;
     progress: ThrottledEmitter<ScanEvent>;
+    finalProgress: (result: ScanResult) => void;
     settle: () => void;
     rules: Rule[];
     probe: RuleContext['probe'];
@@ -971,6 +1128,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     try {
       const result = await input.session.start();
       input.finishLive(result);
+      input.finalProgress(result);
       input.progress.flush();
       emit({ type: 'finalizing', runId: input.runId });
       const summary = await finalize(
@@ -1045,6 +1203,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         pins,
         isExternal: external,
         now,
+        ...projectPlaces(env),
       }),
     );
     await yieldToEventLoop();
@@ -1055,21 +1214,38 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       root: result.root,
       tree: result.tree,
       markers: result.markers,
+      notableFiles: result.notableFiles,
       probe,
       projects: analysis.projects,
       installs,
     };
     const curatedMatches = await instrumentAsync('finalize.collectRuleMatches', () => collectRuleMatches(rules, ctx));
+    const ownerOf = createOwners(env, installs.apps);
+    const found = { items: 0, bytes: 0, latest: [] as FoundItem[] };
+    const foundEvents = new ThrottledEmitter<ScanEvent>((event) => emit(event), {
+      intervalMs: deps.progressIntervalMs ?? 100,
+    });
+    const addFound = (match: RuleMatchWithRule): void => {
+      // Developer projects have their own page, and the user's own large files are not something to clean up.
+      if (match.category === 'npm-projects' || match.category === 'large-files') return;
+      const kind = aboutMatch(match.ruleId, match.path, match.about)?.kind ?? null;
+      const item = { path: match.path, owner: ownerOf(match.path).name, kind, bytes: match.bytes, grade: match.grade };
+      found.items += 1;
+      found.bytes += match.bytes;
+      found.latest = [item, ...found.latest].slice(0, 6);
+      foundEvents.push({ type: 'found', runId, found: { ...found } });
+    };
+    curatedMatches.forEach(addFound);
     await yieldToEventLoop();
 
     emit({ type: 'finalize-progress', runId, step: 'detection' });
-    const detected = instrument('finalize.discovery', () => discoverCaches(ctx, env));
-    const curatedKeys = new Set(curatedMatches.map((match) => match.path.replace(/[\\/]+$/, '').toLowerCase()));
-    const discoveryMatches: RuleMatchWithRule[] = detected.matches
-      .filter((match) => !curatedKeys.has(match.path.replace(/[\\/]+$/, '').toLowerCase()))
-      .map((match) => ({ ...match, ruleId: DISCOVERY_RULE_ID, category: 'app-caches' as const }));
-    const matches: RuleMatchWithRule[] = [...curatedMatches, ...discoveryMatches];
-    const findings: CacheFinding[] = [...curatedCacheFindings(ctx, env), ...detected.findings];
+    const taken = curatedMatches.map((match) => match.path);
+    const detected = await instrumentAsync('finalize.discovery', () =>
+      detectRemovable(ctx, env, { taken, onMatch: addFound }),
+    );
+    foundEvents.flush();
+    const matches: RuleMatchWithRule[] = [...curatedMatches, ...detected.matches];
+    const findings: CacheFinding[] = [...findSpaceNotes(ctx), ...detected.findings];
     await yieldToEventLoop();
 
     emit({ type: 'finalize-progress', runId, step: 'rows' });
@@ -1094,8 +1270,9 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       root: result.root,
       tree: result.tree,
       markers: result.markers,
+      notableFiles: result.notableFiles,
       probe,
-      rules: [...rules, capturedDiscoveryRule(discoveryMatches)],
+      rules: [...rules, ...capturedDetectedRules(detected.matches)],
       projects: analysis.projects,
       ruleCategories,
       installs,
@@ -1123,7 +1300,10 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
           bytes: match.bytes,
           grade: match.grade,
           evidence: match.evidence,
+          about: match.about,
           origin: match.origin,
+          adminRequired: match.adminRequired,
+          recovery: match.recovery,
         })),
         findings: findings.map((finding): SnapshotFinding => ({
           path: finding.path,
@@ -1146,7 +1326,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     return {
       finishedAt,
       projects: analysis.projects.length,
-      reclaimableBytes: categories.reduce((sum, entry) => sum + entry.bytes, 0),
+      reclaimableBytes: cleanableBytes(categories),
       saved: save.ok,
       categories,
       matches,
@@ -1221,7 +1401,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         status: lastResults.status,
         rulesStale: false,
         depthLimited: false,
-        categories: lastResults.categories,
+        categories: withQuickBytes(lastResults.categories, lastResults.matches, cleanupEnv),
       };
     }
 
@@ -1234,7 +1414,11 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         status: loaded.snapshot.status,
         rulesStale: loaded.snapshot.rulesVersion !== RULES_VERSION,
         depthLimited: true,
-        categories: summarizeCategories(loaded.snapshot.categories),
+        categories: withQuickBytes(
+          summarizeCategories(loaded.snapshot.categories),
+          loaded.snapshot.matches,
+          cleanupEnv,
+        ),
       };
     }
 
@@ -1282,6 +1466,19 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     return rows;
   }
 
+  function spaceNotes(state: ResultsState, requestedRoot: string): SpaceNote[] {
+    const loaded = state.source === 'snapshot' ? deps.store.load(requestedRoot) : null;
+    const findings =
+      state.source === 'live'
+        ? (lastResults?.findings ?? [])
+        : loaded?.kind === 'ok'
+          ? (loaded.snapshot.findings ?? [])
+          : [];
+    return findings.flatMap(({ path, bytes, kind }) =>
+      kind === 'virtual-disk' || kind === 'old-windows' ? [{ path, bytes, kind }] : [],
+    );
+  }
+
   function getResultsSummary(requestedRoot: string): ResultsSummaryState {
     const state = getResults(requestedRoot);
     return {
@@ -1293,6 +1490,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       depthLimited: state.depthLimited,
       categories: state.categories,
       contributors: topContributors(summaryRows(state, requestedRoot)),
+      notes: spaceNotes(state, requestedRoot),
     };
   }
 
@@ -1328,8 +1526,12 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     getResultsSummary,
     getFolderChildren,
     searchResults,
+    getItemOwners,
+    inspectItem,
+    getAppIcons,
     previewClean,
     executeClean,
+    stopClean,
     getDevCleanup,
     setPin,
     getStartup,

@@ -1,17 +1,18 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { lstatSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
-import {
-  lstat as lstatAsync,
-  readdir as readdirAsync,
-  rmdir as rmdirAsync,
-  unlink as unlinkAsync,
-} from 'node:fs/promises';
+import { lstat as lstatAsync, readdir as readdirAsync } from 'node:fs/promises';
 import { isAbsolute, join, normalize } from 'node:path';
 import { promisify } from 'node:util';
 import type { PlanItem } from './plan';
 import { checkDeletable } from './guard';
 import type { GuardOptions } from './guard';
+import { deleteContained } from './contained';
+import type { ContainedDeps } from './contained';
+import { SYSTEM_TEMP_RULE_ID, isUsableAgeLimit } from './action';
+import { deleteOldChildrenAsync } from './old-children';
+import { codeOf, deriveStatus, isLockedCode, isStopped, removeDirectoryAsync, removeFileAsync } from './remove';
+import type { DeleteWatch } from './remove';
 
 const execFileAsync = promisify(execFile);
 
@@ -25,6 +26,15 @@ export interface DeleteOutcome {
   deletedBytes: number;
   skippedLocked: number;
   errors: DeleteError[];
+  /**
+   * Set when the action has an age limit: how many direct children were kept because something in them is new, or
+   * could not be read. Not errors.
+   */
+  keptRecent?: number;
+  /** Some of the files that were in use, as examples. */
+  locked?: string[];
+  /** The person stopped the clean before this item was finished. */
+  stopped?: boolean;
 }
 
 export interface DeleteTreeDeps {
@@ -39,6 +49,8 @@ export interface ItemResult extends DeleteOutcome {
   plannedBytes: number;
   /** Bytes moved to the holding area instead of deleted (review items only). */
   heldBytes?: number;
+  /** The folder at `path` is still there: only its old contents were taken, whatever `status` says. */
+  folderKept?: boolean;
 }
 
 export interface EmptyRecycleBinResult {
@@ -102,8 +114,6 @@ export async function defaultEmptyRecycleBinAsync(): Promise<EmptyRecycleBinResu
   }
 }
 
-const FILE_LOCKED_CODES = new Set(['EBUSY', 'EPERM']);
-
 export function deletePathTree(target: string, deps: DeleteTreeDeps = {}): DeleteOutcome {
   const readdir = deps.readdir ?? readdirSync;
   const lstat = deps.lstat ?? lstatSync;
@@ -155,7 +165,7 @@ export function deletePathTree(target: string, deps: DeleteTreeDeps = {}): Delet
  * The same walk as deletePathTree, with the same rules (links are refused, never followed; locked files are
  * skipped), but asynchronous so a large tree never blocks the process it runs in.
  */
-export async function deletePathTreeAsync(target: string): Promise<DeleteOutcome> {
+export async function deletePathTreeAsync(target: string, watch?: DeleteWatch): Promise<DeleteOutcome> {
   const outcome: DeleteOutcome = { status: 'done', deletedBytes: 0, skippedLocked: 0, errors: [] };
   if (!isAbsolute(target)) {
     return { ...outcome, status: 'failed', errors: [{ path: target, code: 'RELATIVE-PATH' }] };
@@ -172,16 +182,16 @@ export async function deletePathTreeAsync(target: string): Promise<DeleteOutcome
     return { ...outcome, status: 'failed', errors: [{ path: target, code: 'ELINK' }] };
   }
   if (rootStat.isDirectory()) {
-    await walkDirectoryAsync(root, outcome);
-    await removeDirectoryAsync(root, outcome);
+    await walkDirectoryAsync(root, outcome, watch);
+    if (outcome.stopped !== true) await removeDirectoryAsync(root, outcome);
   } else {
-    await removeFileAsync(root, rootStat.size, outcome);
+    await removeFileAsync(root, rootStat.size, outcome, watch);
   }
   outcome.status = deriveStatus(outcome);
   return outcome;
 }
 
-async function walkDirectoryAsync(dir: string, outcome: DeleteOutcome): Promise<void> {
+async function walkDirectoryAsync(dir: string, outcome: DeleteOutcome, watch?: DeleteWatch): Promise<void> {
   let dirents;
   try {
     dirents = await readdirAsync(dir, { withFileTypes: true });
@@ -190,6 +200,7 @@ async function walkDirectoryAsync(dir: string, outcome: DeleteOutcome): Promise<
     return;
   }
   for (const dirent of dirents) {
+    if (isStopped(outcome, watch)) return;
     const abs = join(dir, dirent.name);
     if (dirent.isSymbolicLink()) {
       outcome.errors.push({ path: abs, code: 'ELINK' });
@@ -208,31 +219,12 @@ async function walkDirectoryAsync(dir: string, outcome: DeleteOutcome): Promise<
       continue;
     }
     if (stat.isDirectory()) {
-      await walkDirectoryAsync(abs, outcome);
+      await walkDirectoryAsync(abs, outcome, watch);
+      if (outcome.stopped === true) return;
       await removeDirectoryAsync(abs, outcome);
       continue;
     }
-    await removeFileAsync(abs, stat.size, outcome);
-  }
-}
-
-async function removeDirectoryAsync(dir: string, outcome: DeleteOutcome): Promise<void> {
-  try {
-    await rmdirAsync(dir);
-  } catch (error) {
-    const code = codeOf(error);
-    if (code !== 'ENOENT' && code !== 'ENOTEMPTY') outcome.errors.push({ path: dir, code });
-  }
-}
-
-async function removeFileAsync(abs: string, size: number, outcome: DeleteOutcome): Promise<void> {
-  try {
-    await unlinkAsync(abs);
-    outcome.deletedBytes += size;
-  } catch (error) {
-    const code = codeOf(error);
-    if (FILE_LOCKED_CODES.has(code)) outcome.skippedLocked += 1;
-    else outcome.errors.push({ path: abs, code });
+    await removeFileAsync(abs, stat.size, outcome, watch);
   }
 }
 
@@ -280,6 +272,7 @@ export function executeItem(
   const denied = guardDenial(item, options.guard);
   if (denied) return denied;
 
+  if (item.action.keepNewerThanMs !== undefined) return refusal(item, 'AGE-LIMIT-NEEDS-ASYNC');
   const outcome = deletePathTree(item.path);
   return { ...outcome, ...baseResult(item), action: 'delete-path' };
 }
@@ -290,27 +283,65 @@ export function executeItem(
  */
 export async function executeItemAsync(
   item: PlanItem,
-  options: { guard?: GuardOptions; runEmptyRecycleBin?: () => EmptyRecycleBinResult } = {},
+  options: {
+    guard?: GuardOptions;
+    runEmptyRecycleBin?: () => EmptyRecycleBinResult;
+    now?: () => number;
+    contained?: boolean | ContainedDeps;
+    watch?: DeleteWatch;
+  } = {},
 ): Promise<ItemResult> {
   if (item.action.kind === 'empty-recycle-bin') return executeItem(item, options);
 
   const denied = guardDenial(item, options.guard);
   if (denied) return denied;
 
-  const outcome = await deletePathTreeAsync(item.path);
+  if (options.contained) {
+    const { keepNewerThanMs } = item.action;
+    const outcome = await deleteContained(item.path, {
+      ...(options.contained === true ? {} : options.contained),
+      keepNewerThanMs,
+      now: options.now,
+      guard: options.guard,
+      watch: options.watch,
+    });
+    const folderKept = keepNewerThanMs !== undefined && outcome.status !== 'already-gone';
+    return { ...outcome, ...baseResult(item), action: 'delete-path', ...(folderKept ? { folderKept } : {}) };
+  }
+  if (item.action.keepNewerThanMs !== undefined) {
+    const outcome = await deleteOldChildrenAsync(item.path, item.action.keepNewerThanMs, {
+      now: options.now,
+      guard: options.guard,
+      watch: options.watch,
+    });
+    return { ...outcome, ...baseResult(item), action: 'delete-path', folderKept: outcome.status !== 'already-gone' };
+  }
+  const outcome = await deletePathTreeAsync(item.path, options.watch);
   return { ...outcome, ...baseResult(item), action: 'delete-path' };
 }
 
-function guardDenial(item: PlanItem, guard: GuardOptions | undefined): ItemResult | null {
-  const guardResult = checkDeletable(item.path, { ...(guard ?? {}), exemptExact: [item.path] });
-  if (guardResult.allowed) return null;
+/** The refusal for a delete-path item that must not run, or null. Checked again right before anything is removed. */
+export function guardDenial(item: PlanItem, guard: GuardOptions | undefined): ItemResult | null {
+  const limit = item.action.kind === 'delete-path' ? item.action.keepNewerThanMs : undefined;
+  const guardResult = checkDeletable(item.path, {
+    ...(guard ?? {}),
+    exemptExact: [item.path],
+    keepNewerThanMs: limit,
+  });
+  if (!guardResult.allowed) return refusal(item, `GUARD-${(guardResult.reason ?? 'denied').toUpperCase()}`);
+  if (limit !== undefined && !isUsableAgeLimit(limit)) return refusal(item, 'INVALID-AGE-LIMIT');
+  if (limit === undefined && item.ruleId === SYSTEM_TEMP_RULE_ID) return refusal(item, 'GUARD-TEMP-WITHOUT-LIMIT');
+  return null;
+}
+
+export function refusal(item: PlanItem, code: string): ItemResult {
   return {
     ...baseResult(item),
     action: 'delete-path',
     status: 'failed',
     deletedBytes: 0,
     skippedLocked: 0,
-    errors: [{ path: item.path, code: `GUARD-${(guardResult.reason ?? 'denied').toUpperCase()}` }],
+    errors: [{ path: item.path, code }],
   };
 }
 
@@ -376,25 +407,10 @@ function removeFile(abs: string, size: number, outcome: DeleteOutcome): void {
     outcome.deletedBytes += size;
   } catch (error) {
     const code = codeOf(error);
-    if (FILE_LOCKED_CODES.has(code)) {
+    if (isLockedCode(code)) {
       outcome.skippedLocked += 1;
     } else {
       outcome.errors.push({ path: abs, code });
     }
   }
-}
-
-function deriveStatus(outcome: DeleteOutcome): DeleteOutcome['status'] {
-  const hasFailures = outcome.skippedLocked > 0 || outcome.errors.length > 0;
-  if (!hasFailures) return 'done';
-  if (outcome.errors.length > 0 && outcome.deletedBytes === 0 && outcome.skippedLocked === 0) return 'failed';
-  return 'partial';
-}
-
-function codeOf(error: unknown): string {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const code = (error as { code?: unknown }).code;
-    if (typeof code === 'string') return code;
-  }
-  return 'UNKNOWN';
 }

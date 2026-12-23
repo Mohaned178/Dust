@@ -1,0 +1,4 @@
+# Build output. The scanner is built by `npm run build:native -w core`, never committed.
+bin/
+build/
+target/

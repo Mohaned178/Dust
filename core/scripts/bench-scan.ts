@@ -3,16 +3,18 @@
 // Synthetic mode (default):
 //   npx tsx scripts/bench-scan.ts --files 200000 [--workers 8] [--split 20000] [--legacy]
 // Real-disk mode (the spec section 8 validation spike):
-//   npx tsx scripts/bench-scan.ts --root "C:\\" [--workers 8] [--split 20000] [--method auto|walk]
+//   npx tsx scripts/bench-scan.ts --root "C:\\" [--workers 8] [--split 20000] [--method auto|native|walk]
 // Speed guard (docs/CLEANUP-AND-STORE-PLAN.md workstream 0):
 //   npx tsx scripts/bench-scan.ts --root "C:\\" --runs 3 --rules --out baseline.json
 //   npx tsx scripts/bench-scan.ts --root "C:\\" --runs 3 --rules --check baseline.json [--tolerance 0.05]
 //
 // On a volume root, an elevated (administrator) shell reads the NTFS MFT
-// directly; otherwise, or with --method walk, the directory walker runs.
+// directly. Otherwise the Rust scanner runs when it is built (npm run
+// build:native), and the TypeScript walker when it is not. --method native and
+// --method walk pick one of those two.
 //
 // --rules also times the work that runs after the scan: project
-// classification, every inventory rule and cache discovery. Installed apps are
+// classification, every inventory rule and detection. Installed apps are
 // read once before the runs and the Recycle Bin query is stubbed, because both
 // are fixed costs that do not grow with the tree. --check exits with code 1
 // when the median scan + rules time exceeds the baseline's by more than the
@@ -29,9 +31,8 @@ import {
   classifyProjects,
   createInventoryRules,
   createNodeFsProbe,
-  curatedCacheFindings,
   defaultRuleEnv,
-  discoverCaches,
+  detectRemovable,
   listInstalledApps,
   ScanSession,
 } from '../src/index';
@@ -43,7 +44,7 @@ interface Args {
   workers: number | undefined;
   split: number | undefined;
   legacy: boolean;
-  method: 'auto' | 'walk';
+  method: 'auto' | 'native' | 'walk';
   runs: number;
   rules: boolean;
   out: string | null;
@@ -94,7 +95,7 @@ function parseArgs(argv: string[]): Args {
     else if (flag === '--workers' && value) args.workers = Number(value);
     else if (flag === '--split' && value) args.split = Number(value);
     else if (flag === '--legacy') args.legacy = true;
-    else if (flag === '--method' && value) args.method = value === 'walk' ? 'walk' : 'auto';
+    else if (flag === '--method' && value) args.method = value === 'walk' || value === 'native' ? value : 'auto';
     else if (flag === '--runs' && value) args.runs = Math.max(1, Number(value));
     else if (flag === '--rules') args.rules = true;
     else if (flag === '--out' && value) args.out = value;
@@ -127,7 +128,8 @@ function median(values: number[]): number {
 function runScan(root: string, args: Args): Promise<ScanResult> {
   const session = new ScanSession({
     root,
-    mft: args.method !== 'walk',
+    mft: args.method === 'auto',
+    native: args.method === 'walk' ? false : undefined,
     pool: args.legacy
       ? false
       : {
@@ -145,14 +147,21 @@ async function runRules(result: ScanResult, installs: InstalledAppsSnapshot): Pr
   const env = defaultRuleEnv();
   const probe = createNodeFsProbe();
   const { projects } = classifyProjects({ root: result.root, tree: result.tree, markers: result.markers, probe });
-  const ctx: RuleContext = { root: result.root, tree: result.tree, markers: result.markers, probe, projects, installs };
+  const ctx: RuleContext = {
+    root: result.root,
+    tree: result.tree,
+    markers: result.markers,
+    notableFiles: result.notableFiles,
+    probe,
+    projects,
+    installs,
+  };
   const rules = createInventoryRules(env, {
     recycleBin: { enumerate: () => ({ fileCount: 0, bytes: 0, oldestMs: null, newestMs: null, volume: null }) },
   });
   let matches = 0;
   for (const rule of rules) matches += (await rule.match(ctx)).length;
-  matches += discoverCaches(ctx, env).matches.length;
-  curatedCacheFindings(ctx, env);
+  matches += (await detectRemovable(ctx, env)).matches.length;
   return matches;
 }
 
@@ -204,6 +213,9 @@ async function main(): Promise<void> {
       }
     }
     if (!result) throw new Error('No scan ran.');
+    if (args.method === 'native' && result.method !== 'native') {
+      throw new Error('The Rust scanner did not run. Build it with "npm run build:native".');
+    }
 
     const scanMedianMs = median(scanMs);
     const rulesMedianMs = args.rules ? median(rulesMs) : null;

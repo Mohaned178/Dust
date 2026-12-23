@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type { UpdateStatus } from '../../../../src/shared/ipc';
 import { useApi } from '../../lib/api';
+import { relaunchProblem } from '../../lib/relaunch';
 import { useAppsStore } from '../../stores/apps';
 import { useUpdatesStore } from '../../stores/updates';
 import { Button } from '../../ui/Button';
@@ -74,10 +75,15 @@ export function SettingsPage() {
   const relaunch = () => {
     setRelaunching(true);
     setProblem(null);
-    api.relaunchElevated().catch(() => {
-      setRelaunching(false);
-      setProblem('Dust could not restart with administrator rights. Nothing was changed.');
-    });
+    void api
+      .relaunchElevated()
+      .catch(() => 'failed' as const)
+      .then((outcome) => {
+        // After 'started' this window closes by itself.
+        if (outcome === 'started') return;
+        setRelaunching(false);
+        setProblem(relaunchProblem(outcome));
+      });
   };
 
   return (
@@ -116,18 +122,18 @@ export function SettingsPage() {
           <div className="flex items-center justify-between gap-4 px-4 pb-4">
             <p className="text-body text-ink-2">
               {elevated
-                ? 'Dust is running as administrator, so it can clean system locations and change startup entries for every user.'
-                : 'Some items, such as Windows’ own temporary files and startup entries for every user, can only be changed when Dust runs as administrator. You only need this if Dust tells you so.'}
+                ? 'Dust is running as administrator, so Windows will not ask again for items shared by everyone on this PC.'
+                : 'Dust does not need this. When you clean or change something shared by everyone on this PC, Windows asks for your approval at that moment. Restarting as administrator is only useful to remove shared leftovers of an app, or recent crash files.'}
             </p>
             {elevated ? null : (
               <Button variant="secondary" loading={relaunching} onClick={relaunch}>
-                Relaunch as administrator
+                Restart as administrator
               </Button>
             )}
           </div>
           {problem !== null ? (
             <div className="px-4 pb-4">
-              <Notice variant="warning">{problem}</Notice>
+              <Notice>{problem}</Notice>
             </div>
           ) : null}
         </Card>

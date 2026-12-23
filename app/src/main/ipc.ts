@@ -5,10 +5,9 @@ import type {
   CleanPreviewRequest,
   FolderChildrenOptions,
   HoldingState,
+  RelaunchOutcome,
   ResultsSearchOptions,
   ScanEvent,
-  StartupLaunchHint,
-  StartupRelaunchAction,
   UninstallExecuteRequest,
   UninstallLaunchHint,
   UninstallRunRequest,
@@ -28,8 +27,8 @@ export interface EventSender {
 
 export interface ShellActions {
   revealPath(path: string): Promise<void>;
-  relaunchElevated(startupToggleId?: string, action?: StartupRelaunchAction): Promise<void>;
-  relaunchElevatedUninstall?(jobId: string): Promise<void>;
+  relaunchElevated(): Promise<RelaunchOutcome>;
+  relaunchElevatedUninstall?(jobId: string): Promise<RelaunchOutcome>;
 }
 
 export interface UpdateActions {
@@ -95,7 +94,6 @@ export function registerIpcHandlers(
   host: EngineHost,
   sender: EventSender,
   shell: ShellActions,
-  getStartupLaunchHint: () => StartupLaunchHint | null = () => null,
   getUninstallLaunchHint: () => UninstallLaunchHint | null = () => null,
   updates: UpdateActions | null = null,
   holding: HoldingService | null = null,
@@ -127,6 +125,11 @@ export function registerIpcHandlers(
       ),
     ),
   );
+  registrar.handle(IPC.itemOwners, (_event, paths) => host.getItemOwners(parseStrings(paths)));
+  registrar.handle(IPC.itemInspect, (_event, root, path) =>
+    host.inspectItem(typeof root === 'string' ? root : '', typeof path === 'string' ? path : ''),
+  );
+  registrar.handle(IPC.appIconsGet, (_event, appIds) => host.getAppIcons(parseStrings(appIds)));
   registrar.handle(IPC.revealPath, (_event, path) => shell.revealPath(typeof path === 'string' ? path : ''));
   registrar.handle(IPC.cleanPreview, (_event, request) => {
     const parsed = parseCleanPreviewRequest(request);
@@ -135,6 +138,7 @@ export function registerIpcHandlers(
       : host.previewClean(parsed);
   });
   registrar.handle(IPC.cleanExecute, (_event, request) => host.executeClean(parseCleanExecuteRequest(request)));
+  registrar.handle(IPC.cleanStop, (_event, cleanId) => host.stopClean(typeof cleanId === 'string' ? cleanId : ''));
   registrar.handle(IPC.devCleanupGet, (_event, root) =>
     timed('devCleanupGet', () => host.getDevCleanup(typeof root === 'string' ? root : '')),
   );
@@ -144,14 +148,11 @@ export function registerIpcHandlers(
   registrar.handle(IPC.startupList, () => timed('startupList', () => host.getStartup()));
   registrar.handle(IPC.startupDisable, (_event, id) => host.disableStartup(typeof id === 'string' ? id : ''));
   registrar.handle(IPC.startupEnable, (_event, id) => host.enableStartup(typeof id === 'string' ? id : ''));
-  registrar.handle(IPC.startupHint, () => getStartupLaunchHint());
   registrar.handle(IPC.systemInfoGet, (_event, force) =>
     timed('systemInfoGet', () => host.getSystemInfo(force === true)),
   );
   registrar.handle(IPC.systemInfoLive, () => host.getSystemInfoLive());
-  registrar.handle(IPC.relaunchElevated, (_event, id, action) =>
-    shell.relaunchElevated(typeof id === 'string' ? id : undefined, action === 'enable' ? 'enable' : 'disable'),
-  );
+  registrar.handle(IPC.relaunchElevated, () => shell.relaunchElevated());
   registrar.handle(IPC.uninstallList, (_event, force) =>
     timed('uninstallList', () => host.listUninstall(force === true)),
   );
@@ -173,7 +174,7 @@ export function registerIpcHandlers(
   registrar.handle(IPC.uninstallHint, () => getUninstallLaunchHint());
   registrar.handle(
     IPC.relaunchElevatedUninstall,
-    (_event, jobId) => shell.relaunchElevatedUninstall?.(typeof jobId === 'string' ? jobId : '') ?? Promise.resolve(),
+    (_event, jobId) => shell.relaunchElevatedUninstall?.(typeof jobId === 'string' ? jobId : '') ?? 'failed',
   );
   registrar.handle(IPC.updatesGet, () => updates?.status() ?? IDLE_UPDATE_STATUS);
   registrar.handle(IPC.updatesCheck, () => updates?.check() ?? IDLE_UPDATE_STATUS);
@@ -208,6 +209,11 @@ export function registerIpcHandlers(
     offUninstall();
     offStartup();
   };
+}
+
+/** A list from the window. Longer than any list the app shows is not a real request. */
+function parseStrings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string').slice(0, 5000) : [];
 }
 
 function finiteNumber(value: unknown): number | undefined {
@@ -249,13 +255,13 @@ export function parseCleanPreviewRequest(value: unknown): CleanPreviewRequest | 
 
 export function parseCleanExecuteRequest(value: unknown): CleanExecuteRequest {
   const record = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
-  const acknowledge = Array.isArray(record.acknowledge)
-    ? record.acknowledge.filter((entry): entry is string => typeof entry === 'string')
-    : [];
+  const strings = (input: unknown): string[] =>
+    Array.isArray(input) ? input.filter((entry): entry is string => typeof entry === 'string') : [];
   return {
     cleanId: typeof record.cleanId === 'string' ? record.cleanId : '',
     planId: typeof record.planId === 'string' ? record.planId : '',
-    acknowledge,
+    acknowledge: strings(record.acknowledge),
+    adminPaths: strings(record.adminPaths),
   };
 }
 

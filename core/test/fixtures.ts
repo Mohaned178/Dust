@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -6,7 +6,8 @@ export class Fixture {
   readonly root: string;
 
   constructor() {
-    this.root = mkdtempSync(join(tmpdir(), 'dust-fixture-'));
+    // The long path: %TEMP% can be an 8.3 short name, and rules answer with real paths.
+    this.root = realpathSync.native(mkdtempSync(join(tmpdir(), 'dust-fixture-')));
   }
 
   dir(rel: string): string {

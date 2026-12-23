@@ -1,7 +1,7 @@
-import type { Marker } from '../model/types';
+import type { Marker, NotableFile } from '../model/types';
 import type { ExclusionConfig } from '../scanner/exclusions';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 
 export interface PoolLimits {
   splitAfterEntries: number;
@@ -29,6 +29,8 @@ export interface DirOpen {
   newestMtimeMs: number;
   partial: boolean;
   childDirs: string[];
+  /** Left out when the folder has none, which is nearly always. */
+  notableFiles?: NotableFile[];
 }
 
 export interface WorkerBatch {

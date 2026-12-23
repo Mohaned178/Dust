@@ -44,6 +44,7 @@ export function emptyScanResult(root: string, status: 'complete' | 'cancelled' =
     bytesSeen: 0,
     errors: 0,
     markers: [],
+    notableFiles: [],
   };
 }
 

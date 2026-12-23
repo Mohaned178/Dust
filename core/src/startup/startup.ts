@@ -109,6 +109,9 @@ export async function listStartupEntries(store: StartupStore): Promise<StartupEn
   for (const backup of registrySnapshot.backups) {
     const envelope = parseBackupEnvelope(backup.raw);
     if (envelope === null || !isRunSource(envelope.source)) continue;
+    // A backup in the user's own registry must not pass for a machine-wide entry: enabling it would write its command
+    // to a place that only administrators may change.
+    if (envelope.source !== backup.source || envelope.id !== entryId(envelope.source, envelope.name)) continue;
     if (seen.has(envelope.id)) continue;
     seen.add(envelope.id);
     entries.push(
@@ -211,6 +214,15 @@ export async function disableStartupEntry(id: string, store: StartupStore): Prom
       const verified = await store.registry.readBackupValue(entry.source, entry.id);
       if (verified !== raw) throw new Error('Backup verification failed');
       await store.registry.deleteRunValue(entry.source, entry.name);
+    } else if (entry.source === 'startup-folder-common' && store.registry.writeApprovedDisabled !== undefined) {
+      // The backup folder belongs to one user, and any program of that user can change it. Windows' own switch is
+      // stored for the whole PC, so it can be undone from every account.
+      await store.registry.writeApprovedDisabled(entry.source, entry.fileName ?? `${entry.name}.lnk`, now);
+      const updated = await listStartupEntries(store);
+      if (updated.find((candidate) => candidate.id === id)?.state !== 'disabled') {
+        throw new Error('Disable verification failed');
+      }
+      return { ok: true, entries: updated };
     } else {
       await store.folders.moveToBackup(
         entry.source,

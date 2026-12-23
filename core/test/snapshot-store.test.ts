@@ -161,6 +161,52 @@ describe('SnapshotStore', () => {
     expect(loaded.snapshot.root).toBe('C:\\');
   });
 
+  it('drops what rules for one program found, and moves rules that changed category', () => {
+    const match = (ruleId: string, category: string) => ({
+      path: `C:\\${ruleId}`,
+      ruleId,
+      category,
+      bytes: 5,
+      grade: 'safe' as const,
+      evidence: 'x',
+    });
+    const saved = [
+      match('npm-cache', 'npm-cache'),
+      match('app-updaters', 'app-caches'),
+      match('cache-chrome', 'app-caches'),
+      match('cache-discovery', 'app-caches'),
+      match('dev-maven', 'dev-caches'),
+      match('system-temp', 'temp'),
+      match('crash-dumps', 'windows-leftovers'),
+      match('explorer-caches', 'windows-leftovers'),
+      match('detected-caches', 'app-caches'),
+    ];
+    store.save({
+      schemaVersion: 2,
+      rulesVersion: '2',
+      root: 'C:\\',
+      startedAt: 1,
+      finishedAt: 2,
+      status: 'complete',
+      cleanedAt: null,
+      disks: [],
+      categories: saved.map(({ ruleId, category }) => ({ ruleId, category, bytes: 5, items: 1 })),
+      matches: saved,
+      projects: [],
+      folders: [],
+    });
+    const loaded = store.load();
+    if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+    const kept = [
+      ['system-temp', 'temp'],
+      ['crash-dumps', 'logs'],
+      ['explorer-caches', 'app-caches'],
+      ['detected-caches', 'app-caches'],
+    ];
+    expect(loaded.snapshot.matches.map(({ ruleId, category }) => [ruleId, category])).toEqual(kept);
+    expect(loaded.snapshot.categories.map(({ ruleId, category }) => [ruleId, category])).toEqual(kept);
+  });
+
   it('reports a failed async save instead of throwing', async () => {
     const blocked = new SnapshotStore({
       snapshotPath: join(dir, 'missing-dir'),

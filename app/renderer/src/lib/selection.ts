@@ -12,6 +12,13 @@ export type OfferedRow = ResultRow & { action: ResultAction };
 /** Developer dependencies have their own section; Clean up never lists or selects them. */
 export const DEVELOPER_CATEGORY: CategoryId = 'npm-projects';
 
+/** The user's own files. They have a list of their own and are never part of what can be cleaned. */
+export const LARGE_CATEGORY: CategoryId = 'large-files';
+
+export function isLargeFile(row: OfferedRow): boolean {
+  return row.action.category === LARGE_CATEGORY;
+}
+
 /** Paths compare case-insensitively on Windows. */
 export function pathKey(path: string): string {
   return path.toLowerCase();

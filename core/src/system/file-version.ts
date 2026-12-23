@@ -58,16 +58,34 @@ function translations(api: VersionApi, block: Buffer): string[] {
   return out;
 }
 
-function readCompanyName(api: VersionApi, path: string): string | null {
+function readStrings(api: VersionApi, path: string, names: readonly string[]): Array<string | null> {
+  const none = names.map(() => null);
   const size = api.size(path, [0]);
-  if (size === 0) return null;
+  if (size === 0) return none;
   const block = Buffer.alloc(size);
-  if (!api.read(path, 0, size, block)) return null;
-  for (const language of [...translations(api, block), ...FALLBACK_LANGUAGES]) {
-    const company = queryString(api, block, `\\StringFileInfo\\${language}\\CompanyName`);
-    if (company !== null) return company;
+  if (!api.read(path, 0, size, block)) return none;
+  const languages = [...translations(api, block), ...FALLBACK_LANGUAGES];
+  return names.map((name) => {
+    for (const language of languages) {
+      const value = queryString(api, block, `\\StringFileInfo\\${language}\\${name}`);
+      if (value !== null) return value;
+    }
+    return null;
+  });
+}
+
+function readCompanyName(api: VersionApi, path: string): string | null {
+  return readStrings(api, path, ['CompanyName'])[0] ?? null;
+}
+
+/** Texts from a file's version resource, like ProductName. Null for each one that is absent or unreadable. */
+export function readFileVersionStrings(path: string, names: readonly string[]): Array<string | null> {
+  const api = loadApi();
+  try {
+    return api === null ? names.map(() => null) : readStrings(api, path, names);
+  } catch {
+    return names.map(() => null);
   }
-  return null;
 }
 
 /** The CompanyName of a file's version resource; null when absent or unreadable. */

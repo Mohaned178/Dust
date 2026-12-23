@@ -189,6 +189,43 @@ describe('scanMft', () => {
     ]);
   });
 
+  it('reports notable files and cache tags with the walker semantics', () => {
+    const mb = 1024 * 1024;
+    const { result, markers } = scan(
+      {
+        records: [
+          { index: 16, dir: true, names: [{ parent: 5, name: 'node_modules' }] },
+          { index: 17, size: 2 * mb, mtimeMs: T1, names: [{ parent: 16, name: 'App.DMP' }] },
+          {
+            index: 18,
+            size: 3 * mb,
+            mtimeMs: T2,
+            names: [
+              { parent: 5, name: 'b.log' },
+              { parent: 16, name: 'a.log' },
+            ],
+          },
+          { index: 19, size: mb - 1, names: [{ parent: 5, name: 'small.log' }] },
+          { index: 20, dir: true, names: [{ parent: 5, name: 'folder.tmp' }] },
+          { index: 21, size: 43, resident: true, names: [{ parent: 16, name: 'CacheDir.TAG' }] },
+          { index: 22, size: 9 * mb, names: [{ parent: 5, name: 'link.log' }], reparse: true },
+          { index: 23, dir: true, names: [{ parent: 5, name: 'skip' }] },
+          { index: 24, size: 9 * mb, names: [{ parent: 23, name: 'x.etl' }] },
+          { index: 25, size: 100 * mb, mtimeMs: T1, names: [{ parent: 5, name: 'film.mkv' }] },
+          { index: 26, size: 100 * mb - 1, names: [{ parent: 5, name: 'short.mkv' }] },
+        ],
+      },
+      { paths: ['X:\\skip'] },
+    );
+    expect(result.notableFiles).toEqual([
+      { path: 'X:\\film.mkv', size: 100 * mb, mtimeMs: T1 },
+      { path: 'X:\\b.log', size: 3 * mb, mtimeMs: T2 },
+      { path: 'X:\\node_modules\\a.log', size: 3 * mb, mtimeMs: T2 },
+      { path: 'X:\\node_modules\\App.DMP', size: 2 * mb, mtimeMs: T1 },
+    ]);
+    expect(markers).toContainEqual({ kind: 'cachedir-tag', path: 'X:\\node_modules\\CacheDir.TAG' });
+  });
+
   it('does not track modification times inside node_modules or .git', () => {
     const { folders } = scan({
       records: [

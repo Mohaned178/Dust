@@ -1,3 +1,4 @@
+import { RULES_VERSION } from '@dust/core';
 import type { SnapshotData, VolumeInfo } from '@dust/core';
 import { describe, expect, it } from 'vitest';
 import { buildDashboardState } from '../src/main/host/dashboard';
@@ -5,14 +6,18 @@ import { buildDashboardState } from '../src/main/host/dashboard';
 function snapshot(overrides: Partial<SnapshotData> = {}): SnapshotData {
   return {
     schemaVersion: 2,
-    rulesVersion: '2',
+    rulesVersion: RULES_VERSION,
     root: 'C:\\Data',
     startedAt: 10,
     finishedAt: 20,
     status: 'complete',
     cleanedAt: null,
     disks: [{ volume: 'C:\\', totalBytes: 1000, freeBytes: 400 }],
-    categories: [{ ruleId: 'system-temp', category: 'temp', bytes: 100, items: 2 }],
+    categories: [
+      { ruleId: 'system-temp', category: 'temp', bytes: 100, items: 2 },
+      // The user's own files are listed, but are not space that can be cleaned.
+      { ruleId: 'large-files', category: 'large-files', bytes: 9_000, items: 1 },
+    ],
     matches: [],
     projects: [],
     folders: [],

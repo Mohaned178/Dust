@@ -1,22 +1,43 @@
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AggregateTree, SnapshotStore, buildSnapshot, volumeRootOf } from '@dust/core';
-import type { ProjectOptions, Rule, RuleContext, RuleEnv, SystemInfoStatic, VolumeInfo } from '@dust/core';
+import type {
+  InstalledAppsSnapshot,
+  ProjectOptions,
+  Rule,
+  RuleContext,
+  RuleEnv,
+  SystemInfoStatic,
+  VolumeInfo,
+} from '@dust/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { scopeRules, snapshotRules } from '../src/main/host/cleanup';
 import { createEngineHost } from '../src/main/host/engine-host';
+import { CATEGORY_ORDER } from '../src/shared/categories';
 import type { ScanEvent } from '../src/shared/ipc';
 import { FakeSession, emptyScanResult, nextEvent } from './fakes';
 import { TempTree } from './fixtures';
 
 function ruleEnvFor(root: string): RuleEnv {
   return {
-    temp: join(root, 'temp'),
+    temp: join(root, 'local', 'Temp'),
     localAppData: join(root, 'local'),
     appData: join(root, 'roaming'),
     userProfile: join(root, 'profile'),
     windowsDir: join(root, 'windows'),
     programData: join(root, 'program-data'),
   };
+}
+
+const MB = 1024 * 1024;
+
+/** A web cache with the files and headers of a real one. */
+function webCache(tree: { root: string }, rel: string): { path: string; bytes: number } {
+  const path = join(tree.root, rel);
+  mkdirSync(path, { recursive: true });
+  writeFileSync(join(path, 'index'), Buffer.concat([Buffer.from('c3ca03c1', 'hex'), Buffer.alloc(2 * MB)]));
+  writeFileSync(join(path, 'data_0'), Buffer.from('c3ca04c1', 'hex'));
+  return { path, bytes: 2 * MB + 8 };
 }
 
 function tempRule(root: string): Rule {
@@ -111,10 +132,9 @@ describe('createEngineHost', () => {
     expect(card?.reclaimableBytes).toBe(10);
   });
 
-  it('discovers GPU caches, gates curated rules and persists display-only findings', async () => {
-    tree.file('local/NVIDIA/DXCache/blob.bin', 'g'.repeat(64));
-    tree.file('local/Google/Chrome/User Data/Default/Cache/Cache_Data/blob.bin', 'c'.repeat(32));
-    tree.file('local/Spotify/Storage/blob.bin', 's'.repeat(16));
+  it('detects caches by their layout and keeps what it cannot offer as information', async () => {
+    const cache = webCache(tree, 'local/Acme/Default/Cache');
+    tree.file('local/Acme/Media Cache/clip.mp4', 'v'.repeat(11 * MB));
 
     const host = createEngineHost({
       store,
@@ -129,29 +149,184 @@ describe('createEngineHost', () => {
     const finished = nextEvent(host, 'finished');
     await host.startAnalyze(tree.root);
     const event = await finished;
-    expect(event).toMatchObject({ type: 'finished', status: 'complete', saved: true, reclaimableBytes: 64 });
+    expect(event).toMatchObject({ type: 'finished', status: 'complete', saved: true, reclaimableBytes: cache.bytes });
 
     const loaded = store.load();
     expect(loaded.kind).toBe('ok');
     if (loaded.kind !== 'ok') return;
-    expect(loaded.snapshot.matches.map((match) => match.ruleId)).toEqual(['cache-discovery']);
+    expect(loaded.snapshot.matches.map((match) => match.ruleId)).toEqual(['detected-caches']);
     expect(loaded.snapshot.matches[0]).toMatchObject({ grade: 'safe', origin: 'detected' });
 
     const findings = loaded.snapshot.findings ?? [];
-    expect(findings.map((finding) => finding.path).sort()).toEqual(
-      [
-        join(tree.root, 'local', 'Google', 'Chrome', 'User Data', 'Default', 'Cache', 'Cache_Data'),
-        join(tree.root, 'local', 'Spotify', 'Storage'),
-      ].sort(),
-    );
+    expect(findings.map((finding) => finding.path)).toEqual([join(tree.root, 'local', 'Acme', 'Media Cache')]);
+    expect(findings[0]!.reason).toContain('pictures, video or music');
     expect(findings.every((finding) => finding.grade === 'review')).toBe(true);
 
     const results = host.getResults(tree.root);
-    const gpuRow = results.rows.find((row) => row.path.endsWith('DXCache'));
-    expect(gpuRow).toMatchObject({ action: { ruleId: 'cache-discovery', origin: 'detected' } });
+    const cacheRow = results.rows.find((row) => row.path === cache.path);
+    expect(cacheRow).toMatchObject({ action: { ruleId: 'detected-caches', origin: 'detected' } });
 
-    const leftoverRow = results.rows.find((row) => row.path.endsWith('Storage'));
+    const leftoverRow = results.rows.find((row) => row.path.endsWith('Media Cache'));
     expect(leftoverRow).toMatchObject({ detected: true, action: null, grade: 'review' });
+  });
+
+  it('keeps how items come back, who can remove them and what Quick clean takes, after a reload', async () => {
+    tree.file('temp/junk.bin', 'abcdefghij');
+    const item = (rel: string, bytes: number, rest: object = {}) => ({
+      path: tree.file(`${rel}/a.bin`, 'x'.repeat(bytes)).slice(0, -6),
+      bytes,
+      grade: 'safe' as const,
+      recovery: { kind: 'junk' as const, reason: 'Windows makes new reports' },
+      evidence: 'fixture',
+      ...rest,
+    });
+    const reports = [
+      item('reports', 5),
+      item('shared', 7, { adminRequired: true }),
+      item('old', 11, { grade: 'review', recovery: { kind: 'regenerate', command: 'make reports' } }),
+    ];
+    const reportRule: Rule = {
+      id: 'error-reports',
+      category: 'logs',
+      title: 'Reports',
+      action: { kind: 'delete-path' },
+      match: () => reports,
+    };
+    const deps = {
+      pool: false as const,
+      env: ruleEnvFor(tree.root),
+      listVolumes: volumeList,
+      getVolumeUsage: () => [],
+      createRules: () => [tempRule(tree.root), reportRule],
+      listInstalledApps: async () => ({ apps: [], trusted: true }),
+    };
+    const host = createEngineHost({ store, ...deps });
+    const finished = nextEvent(host, 'finished');
+    await host.startAnalyze(tree.root);
+    await finished;
+
+    const saved = new SnapshotStore({
+      snapshotPath: join(storeTree.root, 'snapshot.json'),
+      userPath: join(storeTree.root, 'user.json'),
+    });
+    const loaded = saved.load();
+    if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+    const matches = loaded.snapshot.matches.filter((match) => match.ruleId === 'error-reports');
+    expect(matches.map((match) => [match.bytes, match.adminRequired, match.recovery])).toEqual([
+      [5, undefined, reports[0]!.recovery],
+      [7, true, reports[1]!.recovery],
+      [11, undefined, reports[2]!.recovery],
+    ]);
+
+    // The figure on Home, right after the scan and from the saved one, is what a real Quick clean plan holds.
+    const reopened = createEngineHost({ store: saved, ...deps });
+    for (const [label, from] of [
+      ['live', host],
+      ['saved', reopened],
+    ] as const) {
+      const row = from.getResultCategories(tree.root).categories.find((entry) => entry.category === 'logs');
+      expect(row, label).toMatchObject({ bytes: 23, quickBytes: 5 });
+    }
+    const quick = scopeRules(snapshotRules(loaded.snapshot, []), 'quick', [], {});
+    const quickItems = (await Promise.all(quick.map((rule) => rule.match({} as RuleContext)))).flat();
+    const total = host.getResultCategories(tree.root).categories.reduce((sum, row) => sum + (row.quickBytes ?? 0), 0);
+    expect(total).toBe(quickItems.reduce((sum, match) => sum + match.bytes, 0));
+  });
+
+  it('marks a tool’s own packages for review and leaves packages in Temp to the Temp rule', async () => {
+    for (const folder of ['profile/.config/tool', 'profile/code/app', 'local/Temp/scratch']) {
+      tree.file(`${folder}/package.json`, '{"name":"x"}');
+      tree.file(`${folder}/package-lock.json`, '{}');
+      tree.file(`${folder}/node_modules/a/index.js`, '12345');
+    }
+    const host = createEngineHost({
+      store,
+      pool: false,
+      env: ruleEnvFor(tree.root),
+      listVolumes: volumeList,
+      getVolumeUsage: () => [],
+      listInstalledApps: async () => ({ apps: [], trusted: true }),
+    });
+    const finished = nextEvent(host, 'finished');
+    await host.startAnalyze(tree.root);
+    await finished;
+    const loaded = store.load();
+    if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+    const modules = loaded.snapshot.matches.filter((match) => match.ruleId === 'npm-project-modules');
+    expect(modules.map((match) => [match.path, match.grade]).sort()).toEqual(
+      [
+        [join(tree.root, 'profile/.config/tool/node_modules'), 'review'],
+        [join(tree.root, 'profile/code/app/node_modules'), 'safe'],
+      ].sort(),
+    );
+    const projects = host.getDevCleanup(tree.root).groups.flatMap((group) => group.projects);
+    expect(projects.map((entry) => [entry.offered, entry.grade]).sort()).toEqual([
+      [false, 'not-offered'],
+      [true, 'green'],
+      [true, 'yellow'],
+    ]);
+  });
+
+  it('does not offer a detected cache twice when a rule already covers it', async () => {
+    const profile = 'local/Notely/Default';
+    webCache(tree, `${profile}/Cache/Cache_Data`);
+    webCache(tree, `${profile}/GPUCache`);
+    const covering: Rule = {
+      id: 'fixture-cache',
+      category: 'app-caches',
+      title: 'Notely',
+      action: { kind: 'delete-path' },
+      match: () => [
+        {
+          path: join(tree.root, profile, 'Cache'),
+          bytes: 3,
+          grade: 'safe',
+          recovery: { kind: 'junk', reason: 'fixture' },
+          evidence: 'fixture',
+        },
+      ],
+    };
+    const apps: InstalledAppsSnapshot['apps'] = [
+      {
+        id: 'hkcu:notely',
+        hive: 'hkcu',
+        keyName: 'notely',
+        displayName: 'Notely',
+        publisher: 'Acme',
+        installLocation: '',
+        version: '',
+        installDate: '',
+        estimatedSizeKb: null,
+        uninstallString: '',
+        quietUninstallString: '',
+        displayIcon: '',
+        windowsInstaller: false,
+        systemComponent: false,
+        noRemove: false,
+        uninstallable: true,
+        parentKeyName: '',
+        releaseType: '',
+      },
+    ];
+    const host = createEngineHost({
+      store,
+      pool: false,
+      env: ruleEnvFor(tree.root),
+      listVolumes: volumeList,
+      getVolumeUsage: () => [],
+      createRules: () => [covering],
+      listInstalledApps: async () => ({ apps, trusted: true }),
+    });
+    const finished = nextEvent(host, 'finished');
+    await host.startAnalyze(tree.root);
+    await finished;
+    const loaded = store.load();
+    if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+    expect(loaded.snapshot.matches.map((match) => [match.ruleId, match.path])).toEqual([
+      ['fixture-cache', join(tree.root, profile, 'Cache')],
+      ['detected-caches', join(tree.root, profile, 'GPUCache')],
+    ]);
+    expect(loaded.snapshot.findings ?? []).toEqual([]);
   });
 
   it('keeps session-only results reachable on the dashboard when the snapshot cannot be saved', async () => {
@@ -423,7 +598,7 @@ describe('createEngineHost', () => {
 
     const empty = host.getResults(tree.root);
     expect(empty.source).toBe('empty');
-    expect(empty.categories).toHaveLength(5);
+    expect(empty.categories.map((row) => row.category)).toEqual(CATEGORY_ORDER);
 
     const finished = nextEvent(host, 'finished');
     await host.startAnalyze(tree.root);
@@ -743,6 +918,71 @@ describe('createEngineHost', () => {
     expect(live.rows.some((row) => row.path === join(tree.root, 'temp'))).toBe(false);
   });
 
+  describe('what the screens show while and after a scan', () => {
+    async function scanned(files: Record<string, string>) {
+      for (const [path, content] of Object.entries(files)) tree.file(path, content);
+      const events: ScanEvent[] = [];
+      const host = createEngineHost({
+        store,
+        pool: false,
+        env: ruleEnvFor(tree.root),
+        listVolumes: volumeList,
+        getVolumeUsage: () => [],
+        createRules: () => [tempRule(tree.root)],
+        progressIntervalMs: 0,
+        now: () => 1000,
+      });
+      host.onEvent((event) => events.push(event));
+      const finished = nextEvent(host, 'finished');
+      await host.startAnalyze(tree.root);
+      await finished;
+      return { host, events, temp: join(tree.root, 'temp') };
+    }
+
+    it('reports what it found by name, before the results are ready', async () => {
+      const { events, temp } = await scanned({ 'temp/junk.bin': 'abcdefghij' });
+      const found = events.filter((event) => event.type === 'found');
+      expect(found.at(-1)?.found).toMatchObject({ items: 1, bytes: 10, latest: [{ path: temp, bytes: 10 }] });
+      expect(events.findIndex((event) => event.type === 'found')).toBeLessThan(
+        events.findIndex((event) => event.type === 'finished'),
+      );
+    });
+
+    it('looks only into items it offered', async () => {
+      const { host, temp } = await scanned({ 'temp/junk.bin': 'abcdefghij', 'private/letter.txt': 'x' });
+      const looked = await host.inspectItem(tree.root, temp);
+      expect(looked).toMatchObject({ ok: true, inspection: { files: 1, bytes: 10 } });
+      const refused = { ok: false, reason: 'not-listed' };
+      expect(await host.inspectItem(tree.root, join(tree.root, 'private'))).toEqual(refused);
+      expect(await host.inspectItem(tree.root, join(temp, 'junk.bin'))).toEqual(refused);
+      expect(await host.inspectItem(tree.root, `${temp}\\..\\private`)).toEqual(refused);
+      expect(await host.inspectItem(tree.root, '')).toEqual(refused);
+    });
+
+    it('reports each file it deletes and stops before the next one when asked', async () => {
+      const files = Object.fromEntries([1, 2, 3, 4, 5].map((id) => [`temp/${id}.bin`, 'abcdefghij']));
+      const { host, events, temp } = await scanned(files);
+      const preview = await host.previewClean({ scope: 'quick' });
+      if (!preview.ok) throw new Error('no plan');
+      host.onEvent((event) => {
+        if (event.type !== 'clean-progress' || event.progress.files !== 2) return;
+        // Another clean's id changes nothing.
+        host.stopClean('other');
+        host.stopClean('clean-s');
+      });
+      const result = await host.executeClean({ cleanId: 'clean-s', planId: preview.preview.planId });
+
+      expect(result).toMatchObject({
+        ok: true,
+        report: { stopped: true, deletedBytes: 20, items: [{ status: 'partial', reason: 'stopped' }] },
+      });
+      expect(readdirSync(temp)).toHaveLength(3);
+      const progress = events.filter((event) => event.type === 'clean-progress').map((event) => event.progress);
+      expect(progress.at(-1)).toMatchObject({ itemPath: temp, files: 2, bytes: 20, plannedBytes: 50 });
+      expect(events.at(-1)).toEqual({ type: 'clean-ended', cleanId: 'clean-s' });
+    });
+  });
+
   it('refuses a cleanup while a scan holds the lock', async () => {
     const fake = new FakeSession({ root: tree.root });
     const host = createEngineHost({
@@ -885,8 +1125,12 @@ describe('createEngineHost', () => {
   });
 
   it('previews a row clean from the saved snapshot', async () => {
-    const temp = tree.dir('temp');
-    tree.file('temp/junk.bin', '0123456789');
+    const temp = tree.dir('local/Temp');
+    tree.file('local/Temp/junk.bin', '0123456789');
+    // Made now, but two days old for the host. This one changed an hour ago on that clock.
+    const clock = Date.now() + 48 * 60 * 60 * 1000;
+    const recent = tree.file('local/Temp/setup/new.bin', 'new');
+    utimesSync(recent, clock / 1000 - 3600, clock / 1000 - 3600);
 
     store.save({
       schemaVersion: 2,
@@ -916,7 +1160,7 @@ describe('createEngineHost', () => {
         },
         {
           path: temp,
-          name: 'temp',
+          name: 'Temp',
           bytes: 10,
           allocatedBytes: 4096,
           fileCount: 1,
@@ -931,6 +1175,7 @@ describe('createEngineHost', () => {
     });
 
     const host = createEngineHost({
+      now: () => clock,
       store,
       pool: false,
       env: ruleEnvFor(tree.root),
@@ -947,8 +1192,16 @@ describe('createEngineHost', () => {
     const executed = await host.executeClean({ cleanId: 'clean-3', planId: preview.preview.planId });
     expect(executed.ok).toBe(true);
     if (!executed.ok) return;
-    expect(executed.report.items[0]).toMatchObject({ ruleId: 'system-temp', deletedBytes: 10 });
-    expect(existsSync(temp)).toBe(false);
+    expect(executed.report.items[0]).toMatchObject({ ruleId: 'system-temp', status: 'done', deletedBytes: 10 });
+    // The saved scan keeps the age limit: the new file and the Temp folder itself are still there.
+    expect(existsSync(recent)).toBe(true);
+    expect(existsSync(join(temp, 'junk.bin'))).toBe(false);
+    expect(executed.report.items[0]).toMatchObject({ folderKept: true, keptRecent: 1 });
+    // So the saved scan keeps them as well, without the bytes that are gone.
+    const loaded = store.load();
+    const saved = loaded.kind === 'ok' ? loaded.snapshot : undefined;
+    expect(saved?.matches.map((match) => [match.path, match.bytes])).toEqual([[temp, 0]]);
+    expect(saved?.folders.find((entry) => entry.path === temp)?.bytes).toBe(0);
   });
 
   it('cleans every selected row in one plan', async () => {
@@ -1066,6 +1319,126 @@ describe('createEngineHost', () => {
     expect(acknowledged.ok).toBe(true);
     if (!acknowledged.ok) return;
     expect(acknowledged.report.items[0]?.status).toBe('already-gone');
+  });
+
+  describe('items that need an administrator', () => {
+    type Helper = NonNullable<Parameters<typeof createEngineHost>[0]['cleanMachineItems']>;
+    const answer = {
+      status: 'done' as const,
+      deletedBytes: 7,
+      skippedLocked: 0,
+      errorCount: 0,
+      keptRecent: 0,
+      folderKept: false,
+      code: null as string | null,
+    };
+
+    async function plan(cleanMachineItems: Helper, grade: 'safe' | 'review' = 'safe') {
+      const mine = tree.dir('mine');
+      tree.file('mine/a.bin', '12345');
+      const shared = tree.dir('shared');
+      tree.file('shared/b.bin', '1234567');
+      const rule: Rule = {
+        ...tempRule(tree.root),
+        match: () =>
+          [mine, shared].map((path) => ({
+            path,
+            bytes: path === mine ? 5 : 7,
+            grade: path === mine ? ('safe' as const) : grade,
+            recovery: { kind: 'junk' as const, reason: 'fixture junk' },
+            evidence: 'fixture',
+            adminRequired: path === shared,
+          })),
+      };
+      const host = createEngineHost({
+        store,
+        pool: false,
+        env: ruleEnvFor(tree.root),
+        listVolumes: volumeList,
+        getVolumeUsage: () => [],
+        createRules: () => [rule],
+        listInstalledApps: async () => ({ apps: [], trusted: true }),
+        cleanMachineItems,
+      });
+      const finished = nextEvent(host, 'finished');
+      await host.startAnalyze(tree.root);
+      await finished;
+      const preview = await host.previewClean({ scope: 'row', root: tree.root, paths: [mine, shared] });
+      if (!preview.ok) throw new Error(preview.reason);
+      expect(preview.preview.items.map((item) => [item.path, item.adminRequired])).toEqual(
+        expect.arrayContaining([
+          [mine, false],
+          [shared, true],
+        ]),
+      );
+      return { host, mine, shared, planId: preview.preview.planId };
+    }
+
+    it('are left out unless the user ticked them', async () => {
+      const helper = vi.fn<Helper>();
+      const { host, mine, shared, planId } = await plan(helper);
+      const cleaned = await host.executeClean({ cleanId: 'c', planId });
+      expect(cleaned.ok && cleaned.report.items.map((item) => item.path)).toEqual([mine]);
+      expect(helper).not.toHaveBeenCalled();
+      expect(existsSync(shared)).toBe(true);
+      expect(await host.executeClean({ cleanId: 'c', planId, adminPaths: [shared] })).toMatchObject({
+        reason: 'unknown-plan',
+      });
+    });
+
+    it('are cleaned by the helper after everything else, and reported with it', async () => {
+      const helper = vi.fn<Helper>(async (items) => {
+        expect(existsSync(join(tree.root, 'mine'))).toBe(false);
+        return { end: 'finished', results: items.map((_item, index) => ({ ...answer, index })) };
+      });
+      const { host, shared, planId } = await plan(helper);
+      // A path that is not in the plan is not passed on.
+      const adminPaths = [shared, 'C:\\Windows\\System32'];
+      const cleaned = await host.executeClean({ cleanId: 'c', planId, adminPaths });
+      expect(helper).toHaveBeenCalledExactlyOnceWith([{ ruleId: 'fixture-temp', path: shared }]);
+      expect(cleaned.ok && cleaned.report.deletedBytes).toBe(12);
+      expect(cleaned.ok && cleaned.report.items.map((item) => item.status)).toEqual(['done', 'done']);
+    });
+
+    it('stay when the user answers No, while everything else is done', async () => {
+      const helper: Helper = async (items) => ({ end: 'declined', results: items.map(() => null) });
+      const { host, mine, shared, planId } = await plan(helper);
+      const cleaned = await host.executeClean({ cleanId: 'c', planId, adminPaths: [shared] });
+      if (!cleaned.ok) throw new Error(cleaned.reason);
+      expect(cleaned.report.items).toMatchObject([
+        { path: mine, status: 'done' },
+        { path: shared, status: 'failed', reason: 'admin-declined', deletedBytes: 0 },
+      ]);
+      expect(cleaned.report.deletedBytes).toBe(5);
+      expect(existsSync(mine)).toBe(false);
+      expect(existsSync(shared)).toBe(true);
+    });
+
+    it.each([
+      ['CONTAINED-DELETE-UNAVAILABLE', 'not-safe'],
+      ['CHANGED', 'not-safe'],
+      ['NT-C0000022', undefined],
+    ])('get a plain reason for the code %s, never the code itself', async (code, reason) => {
+      const failed = { ...answer, status: 'failed' as const, deletedBytes: 0, errorCount: 1, code };
+      const { host, shared, planId } = await plan(async () => ({
+        end: 'finished',
+        results: [{ ...failed, index: 0 }],
+      }));
+      const cleaned = await host.executeClean({ cleanId: 'c', planId, adminPaths: [shared] });
+      expect(cleaned.ok && cleaned.report.items[1]?.reason).toBe(reason);
+      expect(JSON.stringify(cleaned)).not.toContain(code);
+    });
+
+    it('never lead to a prompt before a ticked Review item is confirmed', async () => {
+      const helper = vi.fn<Helper>(async (items) => ({ end: 'crashed', results: items.map(() => null) }));
+      const { host, mine, shared, planId } = await plan(helper, 'review');
+      const request = { cleanId: 'c', planId, adminPaths: [shared] };
+      expect(await host.executeClean(request)).toEqual({ ok: false, reason: 'unacknowledged-review' });
+      expect(helper).not.toHaveBeenCalled();
+      expect(existsSync(mine)).toBe(true);
+      const cleaned = await host.executeClean({ ...request, acknowledge: [shared] });
+      expect(cleaned.ok && cleaned.report.items[1]).toMatchObject({ status: 'failed', reason: 'admin-stopped' });
+    });
   });
 
   it('keeps the recycle-bin rule off live ticks and runs it at finalize', async () => {

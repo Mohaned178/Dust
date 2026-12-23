@@ -1,6 +1,6 @@
-import { createFsFolderStore } from './folders';
+import { createFsFolderStore, resolveStartupFolderPaths } from './folders';
 import type { ShortcutResolver } from './folders';
-import { createPowerShellRegistryStore } from './registry';
+import { createMachineRegistryStore, createPowerShellRegistryStore } from './registry';
 import type { StartupStore } from './startup';
 
 export interface WindowsStartupStoreOptions {
@@ -14,6 +14,25 @@ export function createWindowsStartupStore(options: WindowsStartupStoreOptions = 
     registry: createPowerShellRegistryStore(),
     folders: createFsFolderStore({
       env: options.env,
+      resolveShortcut: options.resolveShortcut,
+    }),
+    windowsDir: options.windowsDir,
+  };
+}
+
+/**
+ * Only the startup entries that belong to the whole PC, for the administrator helper. Entries and backups of the
+ * signed-in user are left out, because a program running as that user could have written them.
+ */
+export function createMachineStartupStore(options: {
+  windowsDir: string;
+  programData: string;
+  resolveShortcut?: ShortcutResolver;
+}): StartupStore {
+  return {
+    registry: createMachineRegistryStore(),
+    folders: createFsFolderStore({
+      paths: { ...resolveStartupFolderPaths({ PROGRAMDATA: options.programData }), user: '', backup: '' },
       resolveShortcut: options.resolveShortcut,
     }),
     windowsDir: options.windowsDir,

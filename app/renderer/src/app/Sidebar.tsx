@@ -36,7 +36,7 @@ const NavItem = memo(function NavItem({
           : 'text-ink hover:bg-surface-hover active:bg-surface-pressed',
       )}
     >
-      <Icon className="size-6 shrink-0" aria-hidden="true" />
+      {Icon ? <Icon className="size-6 shrink-0" aria-hidden="true" /> : null}
       {/* In the rail the label stays for screen readers and appears as a tooltip. */}
       <span className="max-[1099px]:sr-only">{page.label}</span>
     </button>
@@ -52,14 +52,15 @@ const NavItem = memo(function NavItem({
 });
 
 export function Sidebar({ pages }: { pages: readonly PageDefinition[] }) {
-  const current = useNavStore((state) => state.page);
+  const open = useNavStore((state) => state.page);
+  const current = pages.find((page) => page.id === open)?.parent ?? open;
   const navigate = useNavStore((state) => state.navigate);
   const rail = useMediaQuery(RAIL_QUERY);
   // Fetch the tooltip code once the shell is up, so resizing into the rail never remounts a focused button.
   useEffect(() => {
     void loadTooltip();
   }, []);
-  const main = pages.filter((page) => page.id !== 'settings');
+  const main = pages.filter((page) => page.id !== 'settings' && page.parent === undefined);
   const settings = pages.find((page) => page.id === 'settings');
   return (
     <nav aria-label="Main" className="flex w-60 shrink-0 flex-col gap-1 px-3 pb-3 max-[1099px]:w-14 max-[1099px]:px-2">

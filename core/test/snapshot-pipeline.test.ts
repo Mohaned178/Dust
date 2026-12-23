@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as core from '../src/index';
 import { ScanSession } from '../src/scanner/session';
 import { Fixture } from './fixtures';
@@ -12,17 +12,20 @@ describe('snapshot pipeline (scan, classify, rule, clean, persist)', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     fixture.cleanup();
   });
 
   it('persists accurate state across a scan-clean-rescan cycle', async () => {
-    fixture.file('temp/junk.tmp', 'abcdefghij');
+    // Made now, but two days old for the rules.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 48 * 60 * 60 * 1000 });
+    fixture.file('local/Temp/junk.tmp', 'abcdefghij');
     fixture.file('proj/package.json', JSON.stringify({ name: 'proj' }));
     fixture.file('proj/package-lock.json', '{}');
     fixture.file('proj/node_modules/dep/index.js', '0123');
 
     const env = {
-      temp: join(fixture.root, 'temp'),
+      temp: join(fixture.root, 'local', 'Temp'),
       localAppData: join(fixture.root, 'local'),
       appData: join(fixture.root, 'roaming'),
       userProfile: join(fixture.root, 'profile'),
@@ -90,7 +93,9 @@ describe('snapshot pipeline (scan, classify, rule, clean, persist)', () => {
     const loaded = store.load();
     expect(loaded).toEqual({ kind: 'ok', snapshot });
 
-    const cleaner = new core.Cleaner({ guard: { userProfile: env.userProfile, userFolders: [] } });
+    const cleaner = new core.Cleaner({
+      guard: { userProfile: env.userProfile, localAppData: env.localAppData, userFolders: [] },
+    });
     const plan = await cleaner.preview(rules, {
       root: fixture.root,
       tree: scan.tree,
@@ -130,7 +135,7 @@ describe('snapshot pipeline (scan, classify, rule, clean, persist)', () => {
     expect(typeof core.listFixedVolumes).toBe('function');
     expect(typeof core.SnapshotCorruptError).toBe('function');
     expect(core.SNAPSHOT_SCHEMA_VERSION).toBe(2);
-    expect(core.RULES_VERSION).toBe('2');
+    expect(core.RULES_VERSION).toBe('4');
     expect(typeof core.parseSnapshot).toBe('function');
   });
 });

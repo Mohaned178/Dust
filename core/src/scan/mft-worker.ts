@@ -1,5 +1,5 @@
 import type { MessagePort } from 'node:worker_threads';
-import type { FolderRecord, Marker } from '../model/types';
+import type { FolderRecord, Marker, NotableFile } from '../model/types';
 import { createExclusionMatcher, type ExclusionConfig } from '../scanner/exclusions';
 import { MftUnavailableError, openVolumeReader, scanMft } from '../scanner/mft';
 
@@ -20,6 +20,7 @@ export type MftWorkerEvent =
       filesScanned: number;
       bytesSeen: number;
       errors: number;
+      notableFiles: NotableFile[];
       aborted: boolean;
     };
 
@@ -70,6 +71,7 @@ export function runMftWorker(port: MessagePort, init: MftWorkerInit): void {
       filesScanned: result.filesScanned,
       bytesSeen: result.bytesSeen,
       errors: result.errors,
+      notableFiles: result.notableFiles,
       aborted: result.aborted,
     } satisfies MftWorkerEvent);
   } catch (error) {

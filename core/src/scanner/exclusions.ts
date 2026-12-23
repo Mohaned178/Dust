@@ -5,7 +5,7 @@ export interface ExclusionConfig {
   paths?: string[];
 }
 
-const DEFAULT_EXCLUDED_NAMES = [
+export const DEFAULT_EXCLUDED_NAMES = [
   'pagefile.sys',
   'hiberfil.sys',
   'swapfile.sys',

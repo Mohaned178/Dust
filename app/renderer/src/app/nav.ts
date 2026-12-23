@@ -1,6 +1,6 @@
 import type { CategoryId } from '@dust/core';
 import { create } from 'zustand';
-import type { StartupNotice, UninstallLaunchHint } from '../../../src/shared/ipc';
+import type { UninstallLaunchHint } from '../../../src/shared/ipc';
 
 export type PageId = 'home' | 'cleanup' | 'apps' | 'startup' | 'health' | 'developer' | 'settings';
 
@@ -14,7 +14,7 @@ export interface PageParams {
   home: undefined;
   cleanup: CleanupParams;
   apps: { hint: UninstallLaunchHint };
-  startup: { notice: StartupNotice | null };
+  startup: undefined;
   health: undefined;
   developer: { root: string };
   settings: undefined;

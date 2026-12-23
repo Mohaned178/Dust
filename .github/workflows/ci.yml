@@ -21,6 +21,15 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Build the native scanner
+        run: npm run build:native -w core -- --required
+      - name: Check the native scanner
+        working-directory: core/native/scanner
+        shell: bash
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test

@@ -6,6 +6,8 @@ import type {
   DevCleanupState,
   DevProject,
   DustApi,
+  ItemInspection,
+  ItemOwner,
   RemovalReport,
   ResultRow,
   ResultsState,
@@ -125,9 +127,9 @@ export function makeCategories(): CategorySummaryRow[] {
   return [
     { category: 'temp', label: 'Temp', bytes: 256 * 1024, items: 1, ruleIds: ['system-temp'] },
     { category: 'recycle-bin', label: 'Recycle Bin', bytes: 0, items: 0, ruleIds: [] },
-    { category: 'npm-cache', label: 'npm cache', bytes: 0, items: 0, ruleIds: [] },
-    { category: 'app-caches', label: 'App caches', bytes: 0, items: 0, ruleIds: [] },
+    { category: 'app-caches', label: 'Caches', bytes: 0, items: 0, ruleIds: [] },
     { category: 'npm-projects', label: 'npm projects', bytes: 0, items: 0, ruleIds: [] },
+    { category: 'logs', label: 'Logs and crash files', bytes: 0, items: 0, ruleIds: [] },
   ];
 }
 
@@ -528,6 +530,33 @@ export function makeRemovalReport(overrides: Partial<RemovalReport> = {}): Remov
   };
 }
 
+/** Named after the last folder, so every item is its own owner. */
+export function makeOwner(path: string): ItemOwner {
+  const name = path.split('\\').filter(Boolean).pop() ?? path;
+  return { key: `folder:${name.toLowerCase()}`, name, kind: 'folder', within: '' };
+}
+
+export function makeInspection(overrides: Partial<ItemInspection> = {}): ItemInspection {
+  return {
+    path: 'C:\\Temp',
+    inspectedAt: Date.UTC(2026, 0, 2),
+    readable: true,
+    gone: false,
+    files: 4,
+    folders: 1,
+    bytes: 256 * 1024,
+    oldestMs: Date.UTC(2025, 5, 1),
+    newestMs: Date.UTC(2026, 0, 1),
+    complete: true,
+    largest: [{ name: 'big.bin', bytes: 200 * 1024, modifiedMs: Date.UTC(2026, 0, 1) }],
+    parts: [],
+    partsTotal: 0,
+    types: [{ type: 'bin', files: 4, bytes: 256 * 1024 }],
+    checks: [{ id: 'no-links', ok: true, links: 0 }],
+    ...overrides,
+  };
+}
+
 export function makeApi(overrides: Partial<DustApi> = {}): DustApi {
   return {
     getDashboard: async () => makeDashboardState(),
@@ -556,29 +585,33 @@ export function makeApi(overrides: Partial<DustApi> = {}): DustApi {
         depthLimited: state.depthLimited,
         categories: state.categories,
         contributors: topContributors(state.rows),
+        notes: [],
       };
     },
     getFolderChildren: async (root, path, options) => folderChildren(makeResultsState({ root }).rows, path, options),
     searchResults: async (root, query, options) => searchRows(makeResultsState({ root }).rows, query, options),
+    getItemOwners: async (paths) => paths.map(makeOwner),
+    inspectItem: async (_root, path) => ({ ok: true, inspection: makeInspection({ path }) }),
+    getAppIcons: async () => ({}),
     revealPath: async () => {},
     previewClean: async () => ({ ok: true, preview: makeCleanPreview() }),
     executeClean: async () => ({ ok: true, report: makeCleanReport() }),
+    stopClean: async () => {},
     getDevCleanup: async (root) => makeDevCleanupState({ root }),
     setPin: async () => ({ ok: true, pins: [] }),
     getStartup: async () => ({ ok: true, state: makeStartupState() }),
     disableStartupEntry: async () => ({ ok: true, state: makeStartupState() }),
     enableStartupEntry: async () => ({ ok: true, state: makeStartupState() }),
-    getStartupLaunchHint: async () => null,
     getSystemInfo: async () => makeSystemInfo(),
     getSystemInfoLive: async () => makeSystemInfoLive(),
-    relaunchElevated: async () => {},
+    relaunchElevated: async () => 'started',
     listUninstallApps: async () => ({ ok: true, apps: [], trusted: true, elevated: false, loadedAt: 0 }),
     previewUninstall: async () => ({ ok: false, reason: 'not-found', message: 'not found' }),
     executeUninstall: async () => ({ ok: false, reason: 'unknown-plan' }),
     runUninstaller: async () => ({ ok: false, reason: 'not-found', message: 'not found' }),
     skipUninstallWaiting: async () => {},
     getUninstallLaunchHint: async () => null,
-    relaunchElevatedUninstall: async () => {},
+    relaunchElevatedUninstall: async () => 'started',
     getUpdateStatus: async () => ({ phase: 'idle', version: null, percent: null, message: null }),
     checkForUpdates: async () => ({ phase: 'idle', version: null, percent: null, message: null }),
     installUpdate: async () => {},

@@ -4,6 +4,7 @@ import type { RunSource, RunValue, StartupSource } from './types';
 import { RUN_SOURCES, STARTUP_SOURCES } from './types';
 import { readRegistryValues, registryValueToString } from '../system/win-registry';
 import type { RegistryValue } from '../system/win-registry';
+import { deleteRegistryValue, writeRegistryValue } from '../system/win-registry-write';
 
 export const RUN_REGISTRY_KEYS: Record<RunSource, string> = {
   'hkcu-run': 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
@@ -42,7 +43,21 @@ export interface RegistryStore {
   writeBackupValue(source: RunSource, id: string, raw: string): Promise<void>;
   deleteBackupValue(source: RunSource, id: string): Promise<void>;
   writeApprovedEnabled(source: StartupSource, name: string): Promise<void>;
+  /** Turns an entry off the way Task Manager does. Without it, shortcuts are moved to the backup folder instead. */
+  writeApprovedDisabled?(source: StartupSource, name: string, at: number): Promise<void>;
+  /** Forget what was read: something outside this store changed the registry. */
+  invalidate?(): void;
 }
+
+/** The value Task Manager writes for a disabled entry: 3, then the time it was turned off as a FILETIME. */
+export function approvedDisabledValue(at: number): Buffer {
+  const value = Buffer.alloc(12);
+  value.writeUInt32LE(3, 0);
+  value.writeBigUInt64LE(BigInt(Math.max(0, Math.trunc(at)) + 11_644_473_600_000) * 10_000n, 4);
+  return value;
+}
+
+const APPROVED_ENABLED_VALUE = Buffer.from([2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
 const QUERY_TIMEOUT_MS = 20_000;
 const SNAPSHOT_TTL_MS = 30_000;
@@ -158,10 +173,14 @@ function runPowerShell(script: string, env: Record<string, string> = {}): Promis
 
 const PROVIDER_PROPERTIES = new Set(['pspath', 'psparentpath', 'pspchildname', 'psdrive', 'psprovider']);
 
-function readNativeValues(key: string): Array<[string, RegistryValue]> {
+function splitKey(key: string): [hive: 'HKLM' | 'HKCU', path: string] {
   const match = /^(HKLM|HKCU):\\(.*)$/.exec(key);
   if (match === null) throw new Error(`Unsupported registry key ${key}`);
-  const values = readRegistryValues(match[1] as 'HKLM' | 'HKCU', match[2] ?? '');
+  return [match[1] as 'HKLM' | 'HKCU', match[2] ?? ''];
+}
+
+function readNativeValues(key: string): Array<[string, RegistryValue]> {
+  const values = readRegistryValues(...splitKey(key));
   if (values === null) return [];
   return [...values]
     .filter(([name]) => !PROVIDER_PROPERTIES.has(name.toLowerCase()))
@@ -308,6 +327,11 @@ export function createPowerShellRegistryStore(): RegistryStore {
       });
       invalidate();
     },
+    writeApprovedDisabled: async (source, name, at) => {
+      writeRegistryValue(...splitKey(APPROVED_REGISTRY_KEYS[source]), name, approvedDisabledValue(at));
+      invalidate();
+    },
+    invalidate,
   };
 
   async function writeDelete(key: string, name: string): Promise<void> {
@@ -317,4 +341,47 @@ export function createPowerShellRegistryStore(): RegistryStore {
     });
     invalidate();
   }
+}
+
+/**
+ * The registry side of machine-wide startup entries, for the administrator helper. It starts no other program, and
+ * neither reads nor writes anything the signed-in user could have prepared: only HKEY_LOCAL_MACHINE counts here.
+ */
+export function createMachineRegistryStore(): RegistryStore {
+  function machineKey(keys: Partial<Record<StartupSource, string>>, source: StartupSource): ['HKLM', string] {
+    const [hive, path] = splitKey(keys[source] ?? '');
+    if (hive !== 'HKLM') throw new Error('Only machine-wide startup entries can be changed here');
+    return [hive, path];
+  }
+
+  function read(keys: Partial<Record<StartupSource, string>>, source: StartupSource, name: string): string | null {
+    const values = readRegistryValues(...machineKey(keys, source));
+    for (const [key, value] of values ?? []) {
+      if (key.toLowerCase() === name.toLowerCase()) return registryValueToString(value);
+    }
+    return null;
+  }
+
+  return {
+    async readSnapshot() {
+      const all = readNativeRegistrySnapshot();
+      return {
+        run: { ...all.run, 'hkcu-run': [] },
+        backups: all.backups.filter((backup) => backup.source !== 'hkcu-run'),
+        windowsDisabled: { ...all.windowsDisabled, 'hkcu-run': [], 'startup-folder-user': [] },
+      };
+    },
+    readRunValue: async (source, name) => read(RUN_REGISTRY_KEYS, source, name),
+    writeRunValue: async (source, name, command) =>
+      writeRegistryValue(...machineKey(RUN_REGISTRY_KEYS, source), name, command),
+    deleteRunValue: async (source, name) => deleteRegistryValue(...machineKey(RUN_REGISTRY_KEYS, source), name),
+    readBackupValue: async (source, id) => read(BACKUP_REGISTRY_KEYS, source, id),
+    writeBackupValue: async (source, id, raw) =>
+      writeRegistryValue(...machineKey(BACKUP_REGISTRY_KEYS, source), id, raw),
+    deleteBackupValue: async (source, id) => deleteRegistryValue(...machineKey(BACKUP_REGISTRY_KEYS, source), id),
+    writeApprovedEnabled: async (source, name) =>
+      writeRegistryValue(...machineKey(APPROVED_REGISTRY_KEYS, source), name, APPROVED_ENABLED_VALUE),
+    writeApprovedDisabled: async (source, name, at) =>
+      writeRegistryValue(...machineKey(APPROVED_REGISTRY_KEYS, source), name, approvedDisabledValue(at)),
+  };
 }

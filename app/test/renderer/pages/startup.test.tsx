@@ -9,7 +9,6 @@ import type {
   StartupEntry,
   StartupListResult,
   StartupListState,
-  StartupNotice,
   StartupToggleResult,
 } from '../../../src/shared/ipc';
 import { makeApi, makeStartupState } from '../../renderer/fakes';
@@ -35,12 +34,11 @@ function after(id: string, patch: Partial<StartupEntry>): StartupListState {
   return withCounts(base.entries.map((entry) => (entry.id === id ? { ...entry, ...patch } : entry)));
 }
 
-async function openStartup(overrides: Partial<DustApi> = {}, notice?: StartupNotice) {
+async function openStartup(overrides: Partial<DustApi> = {}) {
   const api = makeApi({ getStartup: async () => ({ ok: true, state: makeStartupState() }), ...overrides });
   render(<App api={api} />);
   act(() => {
-    if (notice === undefined) useNavStore.getState().navigate('startup');
-    else useNavStore.getState().navigate('startup', { notice });
+    useNavStore.getState().navigate('startup');
   });
   // A dialog opened at once hides the page from the accessibility tree.
   await screen.findByRole('heading', { level: 1, name: 'Startup', hidden: true });
@@ -219,22 +217,13 @@ describe('Turning an entry off and on', () => {
     ).toBeInTheDocument();
   });
 
-  it('asks for administrator rights when the backend says the entry needs them', async () => {
+  it('says where to go when only an administrator copy of Dust can change the entry', async () => {
     const user = userEvent.setup();
-    const relaunchElevated = vi.fn(async () => {});
-    await openStartup({
-      disableStartupEntry: async () => ({ ok: false, reason: 'needs-admin', message: 'admin' }),
-      relaunchElevated,
-    });
+    await openStartup({ disableStartupEntry: async () => ({ ok: false, reason: 'needs-admin', message: 'admin' }) });
     await screen.findByRole('list', { name: 'Startup apps' });
     await user.click(toggle('Turn off Steam'));
-    const dialog = await screen.findByRole('dialog', { name: 'Administrator rights needed' });
-    expect(screen.getByRole('switch', { name: 'Turn off Steam', hidden: true })).toHaveAttribute(
-      'aria-checked',
-      'true',
-    );
-    await user.click(within(dialog).getByRole('button', { name: 'Relaunch as administrator' }));
-    expect(relaunchElevated).toHaveBeenCalledWith(STEAM);
+    expect(await screen.findByText(/only be changed when Dust is started as administrator/)).toBeInTheDocument();
+    expect(toggle('Turn off Steam')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('opens the turn-on question when Windows says the entry is turned off in its own settings', async () => {
@@ -269,10 +258,13 @@ describe('Administrator and Windows-disabled entries', () => {
           : entry,
     );
 
-  it('asks first for an entry that belongs to every user, focusing Cancel, and relaunches on request', async () => {
+  it('changes a shared entry in place, without a question from Dust or a restart', async () => {
     const user = userEvent.setup();
-    const relaunchElevated = vi.fn(async () => {});
-    const disableStartupEntry = vi.fn<DustApi['disableStartupEntry']>();
+    const relaunchElevated = vi.fn(async () => 'started' as const);
+    const disableStartupEntry = vi.fn<DustApi['disableStartupEntry']>(async () => ({
+      ok: true,
+      state: after(STEAM, { state: 'disabled', disabledKind: 'dust', requiresAdmin: true }),
+    }));
     await openStartup({
       getStartup: async () => ({ ok: true, state: withCounts(adminEntries()) }),
       relaunchElevated,
@@ -281,28 +273,22 @@ describe('Administrator and Windows-disabled entries', () => {
     await screen.findByRole('list', { name: 'Startup apps' });
     expect(screen.getAllByText('Needs administrator rights')).toHaveLength(2);
     await user.click(toggle('Turn off Steam'));
-    const dialog = await screen.findByRole('dialog', { name: 'Administrator rights needed' });
-    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
-    expect(disableStartupEntry).not.toHaveBeenCalled();
-    await user.click(within(dialog).getByRole('button', { name: 'Relaunch as administrator' }));
-    expect(relaunchElevated).toHaveBeenCalledWith(STEAM);
+    expect(await screen.findByText('Steam turned off')).toBeInTheDocument();
+    expect(disableStartupEntry).toHaveBeenCalledExactlyOnceWith(STEAM);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(relaunchElevated).not.toHaveBeenCalled();
   });
 
-  it('says so, and stays open, when Windows refuses the relaunch', async () => {
+  it('puts the switch back and says nothing was changed when the user answers No to Windows', async () => {
     const user = userEvent.setup();
     await openStartup({
       getStartup: async () => ({ ok: true, state: withCounts(adminEntries()) }),
-      relaunchElevated: async () => {
-        throw new Error('no');
-      },
+      disableStartupEntry: async () => ({ ok: false, reason: 'declined', message: 'x' }),
     });
     await screen.findByRole('list', { name: 'Startup apps' });
     await user.click(toggle('Turn off Steam'));
-    const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Relaunch as administrator' }));
-    expect(await within(dialog).findByText(/could not restart with administrator rights/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByText(/Nothing was changed. This app starts for everyone/)).toBeInTheDocument();
+    expect(toggle('Turn off Steam')).toHaveAttribute('aria-checked', 'true');
   });
 
   it('turns on an entry that was switched off in Windows, after asking', async () => {
@@ -334,19 +320,18 @@ describe('Administrator and Windows-disabled entries', () => {
     expect(await within(dialog).findByText('Windows did not allow this change.')).toBeInTheDocument();
   });
 
-  it('relaunches to turn on a Windows-disabled entry that needs administrator rights', async () => {
+  it('says that Windows will ask before turning on a shared entry, and keeps the question open after No', async () => {
     const user = userEvent.setup();
-    const relaunchElevated = vi.fn(async () => {});
     await openStartup({
       getStartup: async () => ({ ok: true, state: withCounts(adminEntries()) }),
-      relaunchElevated,
+      enableStartupEntry: async () => ({ ok: false, reason: 'declined', message: 'x' }),
     });
     await screen.findByRole('list', { name: 'Startup apps' });
     await user.click(toggle('Turn on OneDrive'));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/Dust will restart first/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Relaunch and turn on' }));
-    expect(relaunchElevated).toHaveBeenCalledWith(ONEDRIVE, 'enable');
+    expect(within(dialog).getByText(/Windows asks for administrator approval/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Turn on' }));
+    expect(await within(dialog).findByText(/Nothing was changed/)).toBeInTheDocument();
   });
 
   it('does nothing when a Windows-disabled entry is switched off again', async () => {
@@ -360,31 +345,5 @@ describe('Administrator and Windows-disabled entries', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(toggle('Turn on OneDrive')).toHaveAttribute('aria-checked', 'false');
     expect(disable).not.toHaveBeenCalled();
-  });
-});
-
-describe('After Dust relaunched as administrator', () => {
-  it('says what was turned off, once, with Undo, and forgets the hint', async () => {
-    const user = userEvent.setup();
-    const enableStartupEntry = vi.fn<DustApi['enableStartupEntry']>(async () => ({
-      ok: true,
-      state: makeStartupState(),
-    }));
-    await openStartup({ enableStartupEntry }, { entryId: STEAM, name: 'Steam', to: 'disabled' });
-    expect(await screen.findByText('Steam turned off')).toBeInTheDocument();
-    expect(useNavStore.getState().params.startup).toBeUndefined();
-    await user.click(screen.getByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(enableStartupEntry).toHaveBeenCalledWith(STEAM));
-  });
-
-  it('says what was turned on, and that a Windows-disabled entry starts at the next sign-in', async () => {
-    await openStartup({}, { entryId: ONEDRIVE, name: 'OneDrive', to: 'enabled', disabledKind: 'windows' });
-    expect(await screen.findByText('OneDrive turned on')).toBeInTheDocument();
-    expect(screen.getByText('It starts at your next sign-in.')).toBeInTheDocument();
-  });
-
-  it('says what was turned on', async () => {
-    await openStartup({}, { entryId: SLACK, name: 'Slack', to: 'enabled' });
-    expect(await screen.findByText('Slack turned on')).toBeInTheDocument();
   });
 });

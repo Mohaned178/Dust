@@ -11,24 +11,20 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "vite build && node scripts/build.mjs",
-    "dist": "npm run build && electron-builder --win",
+    "dist": "node ../core/scripts/build-native.mjs && npm run build && electron-builder --win",
     "start": "electron .",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@dust/core": "*",
-    "@fluentui/react-icons": "2.0.343",
-    "@tanstack/react-virtual": "^3.14.13",
-    "d3-hierarchy": "3.1.2",
     "electron-updater": "^6.8.9",
-    "radix-ui": "1.7.0",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "zustand": "5.0.15"
+    "koffi": "^3.3.2"
   },
   "devDependencies": {
+    "@dust/core": "*",
+    "@fluentui/react-icons": "2.0.343",
     "@tailwindcss/vite": "^4.3.3",
+    "@tanstack/react-virtual": "^3.14.13",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
@@ -38,13 +34,18 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^5.2.0",
+    "d3-hierarchy": "3.1.2",
     "electron": "44.4.3",
     "electron-builder": "^26.15.3",
     "esbuild": "^0.28.2",
     "jsdom": "^29.1.1",
+    "radix-ui": "1.7.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
     "vite": "^7.3.6",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "zustand": "5.0.15"
   }
 }

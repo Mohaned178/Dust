@@ -167,4 +167,57 @@ describe('pruneSnapshotAfterCleanup', () => {
     expect(result.projects.map((entry) => entry.path)).toEqual(['C:\\b']);
     expect(result.projects[0]?.nodeModules.bytes).toBe(20);
   });
+
+  it('keeps a Temp folder that is still there after a finished clean, with what is left in it', () => {
+    const result = pruneSnapshotAfterCleanup(
+      snapshot(),
+      report([
+        item({
+          path: 'C:\\Temp\\deep',
+          plannedBytes: 20,
+          deletedBytes: 15,
+          status: 'done',
+          folderKept: true,
+          keptRecent: 1,
+        }),
+      ]),
+      20,
+    );
+
+    expect(result.folders.map((entry) => [entry.path, entry.bytes])).toEqual([
+      ['C:\\', 15],
+      ['C:\\Temp', 15],
+      ['C:\\Temp\\deep', 5],
+    ]);
+    expect(result.matches.map((match) => [match.path, match.bytes])).toEqual([
+      ['C:\\Temp', 10],
+      ['C:\\Temp\\deep', 5],
+    ]);
+    expect(result.categories).toEqual([{ ruleId: 'system-temp', category: 'temp', bytes: 15, items: 2 }]);
+  });
+
+  it.each(['done', 'partial'] as const)('subtracts held bytes of a kept folder that is %s', (status) => {
+    const result = pruneSnapshotAfterCleanup(
+      snapshot(),
+      report([
+        item({ path: 'C:\\Temp\\deep', plannedBytes: 20, deletedBytes: 2, heldBytes: 10, status, folderKept: true }),
+      ]),
+      20,
+    );
+
+    expect(result.folders.find((entry) => entry.path === 'C:\\Temp\\deep')?.bytes).toBe(8);
+    expect(result.matches.find((match) => match.path === 'C:\\Temp\\deep')?.bytes).toBe(8);
+    expect(result.categories[0]?.bytes).toBe(18);
+  });
+
+  it('subtracts held bytes of a partial item without a kept folder', () => {
+    const result = pruneSnapshotAfterCleanup(
+      snapshot(),
+      report([item({ path: 'C:\\Temp\\deep', plannedBytes: 20, heldBytes: 10, status: 'partial' })]),
+      20,
+    );
+
+    expect(result.folders.find((entry) => entry.path === 'C:\\Temp\\deep')?.bytes).toBe(10);
+    expect(result.matches.find((match) => match.path === 'C:\\Temp\\deep')?.bytes).toBe(10);
+  });
 });

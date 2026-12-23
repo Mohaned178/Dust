@@ -1,0 +1,16 @@
+[package]
+name = "dust-scan"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Read-only folder scanner used by Dust"
+publish = false
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

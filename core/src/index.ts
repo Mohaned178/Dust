@@ -1,6 +1,6 @@
 export { AggregateTree } from './model/tree';
 export type { TreeNode } from './model/tree';
-export type { Entry, FolderRecord, Marker, NodeKind, ProgressUpdate } from './model/types';
+export type { Entry, FolderRecord, Marker, NodeKind, NotableFile, ProgressUpdate } from './model/types';
 export { NodeFsEnumerator } from './scanner/enumerator';
 export type { Enumerator, ListResult } from './scanner/enumerator';
 export { createExclusionPredicate } from './scanner/exclusions';
@@ -13,11 +13,12 @@ export { scanTree } from './scanner/scanner';
 export type { ScanConfig, ScanStats } from './scanner/scanner';
 export { buildPlan } from './cleaner/plan';
 export type { BuildPlanOptions, CleanupPlan, PlanItem, PlanTotals, RefusedMatch, RefusedReason } from './cleaner/plan';
-export { checkDeletable, defaultProtectedPaths } from './cleaner/guard';
+export { SYSTEM_TEMP_RULE_ID, TEMP_KEEP_NEWER_THAN_MS, actionForRule } from './cleaner/action';
+export { checkDeletable, defaultProtectedPaths, gradeTempLocation } from './cleaner/guard';
 export type { GuardDenial, GuardOptions, GuardResult } from './cleaner/guard';
 export { Cleaner, PlanTokenError } from './cleaner/cleaner';
 export type { CleanerOptions, CleanupReport, ExecuteOptions, PlanTokenErrorCode } from './cleaner/cleaner';
-export { executeItem } from './cleaner/executor';
+export { executeItem, executeItemAsync } from './cleaner/executor';
 export type { DeleteError, DeleteOutcome, ItemResult } from './cleaner/executor';
 export {
   DAY_MS,
@@ -37,28 +38,29 @@ export { scopeRuleToRoot } from './rules/scope';
 export { systemTempRule } from './rules/inventory/system-temp';
 export { recycleBinRule, defaultRecycleBinEnumeration } from './rules/inventory/recycle-bin';
 export type { RecycleBinInfo } from './rules/inventory/recycle-bin';
-export { npmCacheRule } from './rules/inventory/npm-cache';
-export {
-  cacheRegistryRules,
-  chromeCacheRule,
-  edgeCacheRule,
-  firefoxCacheRule,
-  discordCacheRule,
-  slackCacheRule,
-  CURATED_CACHE_SPECS,
-} from './rules/inventory/cache-registry';
-export type { CuratedCacheSpec } from './rules/inventory/cache-registry';
-export {
-  cacheDiscoveryRule,
-  discoverCaches,
-  discoveryRoots,
-  DISCOVERY_MAX_DEPTH,
-  DISCOVERY_RULE_ID,
-} from './rules/inventory/cache-discovery';
-export type { CacheDiscoveryOptions, CacheDiscoveryResult } from './rules/inventory/cache-discovery';
-export { curatedCacheFindings } from './rules/inventory/cache-findings';
-export { appIsInstalled, appIsVerifiedMissing } from './rules/installed-state';
+export { windowsLeftoverRules } from './rules/inventory/windows-leftovers';
+export { isNeverOffered } from './rules/never-offer';
+export { defaultRuleRecovery } from './rules/recovery';
+export { ABOUT_KINDS, aboutMatch } from './rules/about';
+export type { AboutKind, MatchAbout } from './rules/about';
+export { DETECTED_RULES, detectRemovable } from './rules/detect';
+export type { DetectedMatch, DetectOptions, DetectResult } from './rules/detect';
 export type { CacheFinding, CacheFindingKind } from './rules/findings';
+export { findSpaceNotes } from './rules/inventory/large-files';
+export { createOwners } from './inspect/owner';
+export type { ItemOwner } from './inspect/owner';
+export { inspectItem } from './inspect/inspect';
+export type {
+  FileFact,
+  InspectCheck,
+  InspectFormat,
+  InspectInput,
+  InspectOptions,
+  ItemInspection,
+  PartFact,
+} from './inspect/inspect';
+export { CONTENT_KINDS } from './inspect/formats';
+export type { ContentKind, CrashFacts, DeletedFacts, ReportFacts } from './inspect/formats';
 export {
   INSTALLED_APPS_TTL_MS,
   appId,
@@ -76,12 +78,13 @@ export type {
   InstalledAppsOptions,
   InstalledAppsSnapshot,
 } from './system/installed-apps';
-export { defaultRuleEnv, expandProfileWildcard } from './rules/paths';
+export { defaultRuleEnv } from './rules/paths';
 export type { RuleEnv } from './rules/paths';
 export { classifyDisplayGrade, createDisplayGrader } from './display/display-grade';
 export type { DisplayGrade, DisplayGradeReason } from './display/display-grade';
 export { defaultEmptyRecycleBin, defaultEmptyRecycleBinAsync } from './cleaner/executor';
 export type { EmptyRecycleBinResult } from './cleaner/executor';
+export { projectPlaces } from './projects/places';
 export { classifyProjects, DEFAULT_RECENCY_THRESHOLDS } from './projects/classify';
 export { INSTALLED_SOFTWARE_REASON, isInstalledSoftwarePath } from './projects/installed-software';
 export { discoverProjects } from './projects/discover';
@@ -150,6 +153,19 @@ export {
 export type { RegistryHive, RegistryValue, RegistryValueType } from './system/win-registry';
 export { readPersistentCache, removePersistentCache, writePersistentCache } from './system/persistent-cache';
 export { readFileCompanyName, readFileCompanyNames } from './system/file-version';
+export { personalFolders } from './system/known-folders';
+export { machineFolders } from './system/machine-folders';
+export type { MachineFolders } from './system/machine-folders';
+export { currentUserSid, isProcessElevated, refuseUntrustedLinks, SID_PATTERN } from './system/process-rights';
+export {
+  buildCommandLine,
+  launchProgram,
+  MAX_COMMAND_LINE_CHARS,
+  prepareNativeCalls,
+  quoteWindowsArgument,
+} from './system/shell-launch';
+export type { LaunchedProcess, LaunchRequest, LaunchResult, ProgramLauncher } from './system/shell-launch';
+export { deleteRegistryValue, writeRegistryValue } from './system/win-registry-write';
 export { DEFAULT_CLUSTER_SIZE, roundUpToCluster, volumeClusterSize } from './system/cluster';
 export {
   entryId,
@@ -177,7 +193,9 @@ export type { StartupBackupEnvelope } from './startup/envelope';
 export { isProtectedStartupEntry } from './startup/protected';
 export type { ProtectedEntryInput } from './startup/protected';
 export {
+  approvedDisabledValue,
   BACKUP_REGISTRY_KEYS,
+  createMachineRegistryStore,
   createPowerShellRegistryStore,
   parseRegistrySnapshot,
   readNativeRegistrySnapshot,
@@ -195,7 +213,7 @@ export type {
 } from './startup/folders';
 export { disableStartupEntry, enableStartupEntry, listStartupEntries, removeStartupBackup } from './startup/startup';
 export type { StartupStore } from './startup/startup';
-export { createWindowsStartupStore } from './startup/index';
+export { createMachineStartupStore, createWindowsStartupStore } from './startup/index';
 export type { WindowsStartupStoreOptions } from './startup/index';
 export {
   SYSTEM_HARDWARE_SCRIPT,

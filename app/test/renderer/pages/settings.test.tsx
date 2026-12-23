@@ -58,10 +58,10 @@ describe('Settings: About and privacy', () => {
 describe('Settings: administrator access', () => {
   it('explains why, and restarts Dust as administrator on request', async () => {
     const user = userEvent.setup();
-    const relaunchElevated = vi.fn(async () => {});
+    const relaunchElevated = vi.fn(async () => 'started' as const);
     await openSettings({ relaunchElevated });
-    expect(screen.getByText(/only be changed when Dust runs as administrator/)).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Relaunch as administrator' }));
+    expect(screen.getByText(/Dust does not need this/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Restart as administrator' }));
     expect(relaunchElevated).toHaveBeenCalledOnce();
   });
 
@@ -72,10 +72,18 @@ describe('Settings: administrator access', () => {
         throw new Error('The operation was canceled by the user');
       },
     });
-    await user.click(screen.getByRole('button', { name: 'Relaunch as administrator' }));
+    await user.click(screen.getByRole('button', { name: 'Restart as administrator' }));
     expect(await screen.findByText(/could not restart with administrator rights/)).toBeInTheDocument();
     expect(screen.queryByText(/canceled by the user/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Relaunch as administrator' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Restart as administrator' })).toBeEnabled();
+  });
+
+  it('takes No for an answer', async () => {
+    const user = userEvent.setup();
+    await openSettings({ relaunchElevated: async () => 'declined' });
+    await user.click(screen.getByRole('button', { name: 'Restart as administrator' }));
+    expect(await screen.findByText(/the Windows prompt was not approved/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Restart as administrator' })).toBeEnabled();
   });
 
   it('does not offer it when Dust already is administrator', async () => {
@@ -84,7 +92,7 @@ describe('Settings: administrator access', () => {
       listUninstallApps: async () => ({ ok: true, apps: [], trusted: true, elevated: true, loadedAt: 1 }),
     });
     expect(await screen.findByText(/Dust is running as administrator/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Relaunch as administrator' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Restart as administrator' })).not.toBeInTheDocument();
   });
 });
 

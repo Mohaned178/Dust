@@ -14,7 +14,7 @@ This plan replaces workstreams 3, 3b, 5 and 6 of `docs/ENHANCEMENT-PLAN.md`; the
 
 ## Current status
 
-Branch `feat/ui-overhaul`. Updated 2026-10-14.
+Branch `feat/ui-overhaul`. Updated 2026-12-22.
 
 | Id  | Task                                                      | Release | Status |
 | --- | --------------------------------------------------------- | ------- | ------ |
@@ -22,12 +22,12 @@ Branch `feat/ui-overhaul`. Updated 2026-10-14.
 | T01 | Holding area with Undo                                    | 2.1     | done   |
 | T02 | Clean up deletes asynchronously                           | 2.1     | done   |
 | T03 | "Cannot be undone" items skip the holding area            | 2.1     | todo   |
-| T04 | Rules say when a match needs administrator rights         | 2.1     | todo   |
-| T05 | Windows leftovers, part A (plain deletes)                 | 2.1     | todo   |
-| T06 | App and game caches                                       | 2.1     | todo   |
-| T07 | Developer tool caches                                     | 2.1     | todo   |
+| T04 | Rules say when a match needs administrator rights         | 2.1     | done   |
+| T05 | Windows leftovers, part A (plain deletes)                 | 2.1     | done   |
+| T06 | App and game caches                                       | 2.1     | done   |
+| T07 | Developer tool caches                                     | 2.1     | done   |
 | T08 | Project build folders (Rust, .NET, Java, Python)          | 2.1     | todo   |
-| T09 | Large files list                                          | 2.1     | todo   |
+| T09 | Large files list                                          | 2.1     | done   |
 | T10 | Find duplicates                                           | 2.1     | todo   |
 | T11 | Scan history ("what grew") and "Freed so far"             | 2.1     | todo   |
 | T12 | Low-disk reminder                                         | 2.1     | todo   |
@@ -51,6 +51,16 @@ Branch `feat/ui-overhaul`. Updated 2026-10-14.
 
 **Next task: T03.**
 
+**Changed on 2026-12-22** (details in `docs/SCAN-SIZE-PERMISSIONS-PLAN.md`; where a task card differs, this wins):
+
+- **No rules for single apps.** Things to clean are found by what folders contain (`core/src/rules/detect/`). A test fails
+  if a rule names a program. T06 and T07 were done this way, so their lists of apps no longer apply; T29 should be checked
+  against it first.
+- **No start-up elevation.** Dust runs with normal rights. Administrator work goes through the helper in
+  `app/src/main/elevated/`, which knows a closed list of tasks. New admin work (T14, T27) needs a new task there.
+- **Categories** are Temporary files, Recycle Bin, Caches, Logs and crash files, and Developer projects. T05's items went
+  into these; there is no separate "Windows leftovers" category.
+
 **Waiting on the owner (not tasks for a model):**
 
 - Record the MFT speed baseline from an administrator terminal (command in
@@ -70,7 +80,7 @@ Do not reopen these.
 - **Updates:** keep `electron-updater` from GitHub in every build. One build for GitHub, Store and winget.
 - **Speed:** one scan pass. New rules read sizes from the existing scan tree. Scan plus rules may be at most 5 %
   slower than the baseline.
-- **Admin cleanup:** included, shown in a "Needs administrator" group, using the existing Relaunch as administrator.
+- **Admin cleanup:** included, shown in a "Needs administrator" group, handled by the administrator helper after one Windows prompt.
 - **Undo:** review items go to the holding area for 3 days by default (1, 3, 7 or 30 in Settings).
 - **Duplicates:** only when the user presses a button, never during the scan.
 - **Languages:** English and Arabic at Store launch.
@@ -347,7 +357,13 @@ command. Show them in the Developer page's Toolchain caches section. Bump `RULES
 
 **Result:**
 
-### T09. Large files list [5a]
+### T09. Large files list [5a] — done
+
+> Built on 2026-12-23 in a simpler form: every file of 100 MB or more travels with the "notable files" of the scan
+> (`core/src/scanner/notable-files.ts`), the rule is `core/src/rules/inventory/large-files.ts`, and the list is a filter in
+> Clean up instead of a tab in Explore disk. Cloud-only files are left out by their size on the disk. There are no type or
+> age filters yet. The same change added Windows setup logs (`setup-logs`) and notes on virtual disks and `Windows.old`,
+> which are shown but not offered; removing them is still T14 and T27.
 
 **Goal:** a list of the biggest files on the drive, found during the normal scan at almost no cost.
 

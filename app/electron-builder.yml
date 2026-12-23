@@ -6,9 +6,31 @@ directories:
   output: release
   buildResources: resources
 
+# Vite and esbuild bundle every library except koffi and electron-updater, so only those two are "dependencies" in
+# package.json. Anything else listed there is copied into the installer without being used.
 files:
   - dist/**
+  - '!dist/**/*.map'
   - package.json
+
+# Chromium's own language files. Dust's text does not come from these.
+electronLanguages:
+  - en-US
+  - ar
+
+# The Rust folder scanner (npm run build:native -w core). Without it Dust uses its TypeScript scanner.
+extraResources:
+  - from: ../core/native/bin/win32-x64/dust-scan.exe
+    to: native/dust-scan.exe
+
+# Dust.exe can be started with administrator rights, so it must not double as a general Node program: no
+# ELECTRON_RUN_AS_NODE, NODE_OPTIONS or --inspect, and only the packaged, unchanged app.asar is loaded.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 
 asar: true
 npmRebuild: false

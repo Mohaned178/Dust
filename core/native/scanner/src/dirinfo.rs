@@ -1,0 +1,222 @@
+//! Reads FILE_FULL_DIR_INFO records out of a page returned by Windows. Safe
+//! code only: every offset and length is checked against the page.
+
+const NEXT_ENTRY_OFFSET: usize = 0;
+const LAST_WRITE_TIME: usize = 24;
+const END_OF_FILE: usize = 40;
+const ALLOCATION_SIZE: usize = 48;
+const FILE_ATTRIBUTES: usize = 56;
+const FILE_NAME_LENGTH: usize = 60;
+const FILE_NAME: usize = 68;
+
+const ATTRIBUTE_DIRECTORY: u32 = 0x10;
+const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    Dir,
+    Link,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub kind: Kind,
+    pub size: u64,
+    pub allocated: u64,
+    /// Last write time in Windows ticks (100 ns since 1601).
+    pub modified: u64,
+}
+
+/// Walks the records of one page.
+pub struct Entries<'a> {
+    page: &'a [u8],
+    offset: Option<usize>,
+    /// Set when a record points outside the page; the rest is not read.
+    pub malformed: bool,
+}
+
+fn u32_at(page: &[u8], at: usize) -> Option<u32> {
+    let bytes = page.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
+}
+
+fn u64_at(page: &[u8], at: usize) -> Option<u64> {
+    let bytes = page.get(at..at.checked_add(8)?)?;
+    Some(u64::from_le_bytes(bytes.try_into().ok()?))
+}
+
+impl<'a> Entries<'a> {
+    pub fn new(page: &'a [u8]) -> Self {
+        Entries {
+            page,
+            offset: Some(0),
+            malformed: false,
+        }
+    }
+
+    /// Reads the next record except "." and "..", putting its name in `name`.
+    /// Names are kept as raw UTF-16, so unpaired surrogates survive.
+    pub fn next_into(&mut self, name: &mut Vec<u16>) -> Option<Entry> {
+        loop {
+            let offset = self.offset?;
+            let Some(entry) = self.read_at(offset, name) else {
+                self.malformed = true;
+                self.offset = None;
+                return None;
+            };
+            if !is_dot(name) {
+                return Some(entry);
+            }
+        }
+    }
+
+    fn read_at(&mut self, offset: usize, name: &mut Vec<u16>) -> Option<Entry> {
+        let page = self.page;
+        let name_bytes = u32_at(page, offset.checked_add(FILE_NAME_LENGTH)?)? as usize;
+        let name_start = offset + FILE_NAME;
+        let raw = page.get(name_start..name_start.checked_add(name_bytes)?)?;
+        name.clear();
+        name.extend(raw.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)));
+
+        let attributes = u32_at(page, offset + FILE_ATTRIBUTES)?;
+        let kind = if attributes & ATTRIBUTE_REPARSE_POINT != 0 {
+            Kind::Link
+        } else if attributes & ATTRIBUTE_DIRECTORY != 0 {
+            Kind::Dir
+        } else {
+            Kind::File
+        };
+        let entry = Entry {
+            kind,
+            size: u64_at(page, offset + END_OF_FILE)?,
+            allocated: u64_at(page, offset + ALLOCATION_SIZE)?,
+            modified: u64_at(page, offset + LAST_WRITE_TIME)?,
+        };
+
+        // The step is unsigned and never zero here, so the walk always moves
+        // forward and ends at the page boundary at the latest.
+        self.offset = match u32_at(page, offset + NEXT_ENTRY_OFFSET)? {
+            0 => None,
+            step => Some(offset.checked_add(step as usize)?),
+        };
+        Some(entry)
+    }
+}
+
+fn is_dot(name: &[u16]) -> bool {
+    const DOT: u16 = b'.' as u16;
+    name == [DOT] || name == [DOT, DOT]
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn record(name: &[u16], attributes: u32, size: u64, allocated: u64, modified: u64) -> Vec<u8> {
+        let mut out = vec![0u8; FILE_NAME];
+        out[LAST_WRITE_TIME..LAST_WRITE_TIME + 8].copy_from_slice(&modified.to_le_bytes());
+        out[END_OF_FILE..END_OF_FILE + 8].copy_from_slice(&size.to_le_bytes());
+        out[ALLOCATION_SIZE..ALLOCATION_SIZE + 8].copy_from_slice(&allocated.to_le_bytes());
+        out[FILE_ATTRIBUTES..FILE_ATTRIBUTES + 4].copy_from_slice(&attributes.to_le_bytes());
+        out[FILE_NAME_LENGTH..FILE_NAME_LENGTH + 4].copy_from_slice(&(name.len() as u32 * 2).to_le_bytes());
+        out.extend(name.iter().flat_map(|unit| unit.to_le_bytes()));
+        while !out.len().is_multiple_of(8) {
+            out.push(0);
+        }
+        out
+    }
+
+    pub fn page(records: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for (index, record) in records.iter().enumerate() {
+            let start = out.len();
+            out.extend_from_slice(record);
+            if index + 1 < records.len() {
+                out[start..start + 4].copy_from_slice(&(record.len() as u32).to_le_bytes());
+            }
+        }
+        out
+    }
+
+    fn utf16(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    fn collect(page: &[u8]) -> (Vec<(Vec<u16>, Entry)>, bool) {
+        let mut entries = Entries::new(page);
+        let mut name = Vec::new();
+        let mut out = Vec::new();
+        while let Some(entry) = entries.next_into(&mut name) {
+            out.push((name.clone(), entry));
+        }
+        (out, entries.malformed)
+    }
+
+    #[test]
+    fn reads_kinds_sizes_and_skips_dot_entries() {
+        let lone_surrogate = vec![0xd800, b'x' as u16];
+        let page = page(&[
+            record(&utf16("."), 0x10, 0, 0, 0),
+            record(&utf16(".."), 0x10, 0, 0, 0),
+            record(&utf16("a.txt"), 0x20, 5_000_000_000, 5_000_003_584, 42),
+            record(&utf16("sub"), 0x10, 0, 0, 7),
+            record(&utf16("junction"), 0x410, 0, 0, 7),
+            record(&lone_surrogate, 0x20, 1, 0, 1),
+        ]);
+        let (entries, malformed) = collect(&page);
+        assert!(!malformed);
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].0, utf16("a.txt"));
+        assert_eq!(
+            entries[0].1,
+            Entry {
+                kind: Kind::File,
+                size: 5_000_000_000,
+                allocated: 5_000_003_584,
+                modified: 42
+            }
+        );
+        assert_eq!(entries[1].1.kind, Kind::Dir);
+        assert_eq!(entries[2].1.kind, Kind::Link);
+        assert_eq!(entries[3].0, lone_surrogate);
+    }
+
+    #[test]
+    fn stops_at_a_name_longer_than_the_page() {
+        let mut bytes = page(&[
+            record(&utf16("ok"), 0x20, 1, 0, 1),
+            record(&utf16("bad"), 0x20, 1, 0, 1),
+        ]);
+        let second = record(&utf16("ok"), 0x20, 1, 0, 1).len();
+        for length in [u32::MAX, 5_000] {
+            bytes[second + FILE_NAME_LENGTH..second + FILE_NAME_LENGTH + 4].copy_from_slice(&length.to_le_bytes());
+            let (entries, malformed) = collect(&bytes);
+            assert_eq!(entries.len(), 1);
+            assert!(malformed);
+        }
+    }
+
+    #[test]
+    fn stops_at_a_next_offset_outside_the_page() {
+        for step in [u32::MAX, 100_000] {
+            let mut bytes = page(&[record(&utf16("ok"), 0x20, 1, 0, 1)]);
+            bytes[..4].copy_from_slice(&step.to_le_bytes());
+            let (entries, malformed) = collect(&bytes);
+            assert_eq!(entries.len(), 1);
+            assert!(malformed);
+        }
+    }
+
+    #[test]
+    fn survives_every_truncation_and_an_empty_page() {
+        let bytes = page(&[
+            record(&utf16("one"), 0x20, 1, 0, 1),
+            record(&utf16("two"), 0x10, 1, 0, 1),
+        ]);
+        for length in 0..bytes.len() {
+            collect(&bytes[..length]);
+        }
+        assert!(collect(&[]).1);
+    }
+}

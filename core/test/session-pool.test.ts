@@ -34,6 +34,14 @@ describe('ScanSession with the worker pool', () => {
     expect(pooled.bytesSeen).toBe(legacy.bytesSeen);
   }, 30_000);
 
+  it('survives many small scans that finish while workers are still starting', async () => {
+    fixture.file('a.txt', 'aaaaa');
+    for (let run = 0; run < 12; run += 1) {
+      const session = new ScanSession({ root: fixture.root, native: false, pool: { ...poolOptions, workers: 4 } });
+      expect((await session.start()).filesScanned).toBe(1);
+    }
+  }, 60_000);
+
   it('uses the legacy path when an enumerator is injected', async () => {
     fixture.file('a.txt', 'aaaaa');
     const enumerator = new NodeFsEnumerator();

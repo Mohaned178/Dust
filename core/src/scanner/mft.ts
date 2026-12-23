@@ -1,8 +1,10 @@
 import { closeSync, openSync, readSync } from 'node:fs';
 import { sep } from 'node:path';
-import type { FolderRecord, Marker, ProgressUpdate } from '../model/types';
+import type { FolderRecord, Marker, NotableFile, ProgressUpdate } from '../model/types';
+import { isCacheDirTag } from './dir-scan';
 import type { ExclusionMatcher } from './exclusions';
 import { clusterAllocation, fileTimePartsToUnixMs } from './filetime';
+import { isNotableName, LARGE_FILE_MIN_BYTES, NOTABLE_MIN_BYTES, NotableFileList } from './notable-files';
 
 // Reads an NTFS volume's Master File Table directly and rebuilds the same
 // FolderRecords and markers the directory walker produces. One sequential pass
@@ -61,6 +63,7 @@ export interface MftScanResult {
   bytesSeen: number;
   errors: number;
   markers: Marker[];
+  notableFiles: NotableFile[];
   aborted: boolean;
 }
 
@@ -90,6 +93,9 @@ const IS_DIR = 2;
 const REPARSE = 4;
 const EXCLUDED = 8;
 const PACKAGE_JSON = 16;
+const CACHEDIR_TAG = 32;
+const NOTABLE_NAME = 64;
+const NAMED_FILE = PACKAGE_JSON | CACHEDIR_TAG | NOTABLE_NAME;
 
 const DIR_UNKNOWN = 0;
 const DIR_VALID = 1;
@@ -365,12 +371,15 @@ class MftTable {
     // through the attributes() generator, which allocates per yield.
     const end = offset + Math.min(buffer.readUInt32LE(offset + 0x18), recordSize);
     let cursor = offset + buffer.readUInt16LE(offset + 0x14);
+    let firstName: string | undefined;
+    let spread = false;
     while (cursor + 16 <= end) {
       const type = buffer.readUInt32LE(cursor);
       if (type === ATTR_END) break;
       const length = buffer.readUInt32LE(cursor + 4);
       if (length < 16 || cursor + length > end) break;
       const nonResident = buffer[cursor + 8] !== 0;
+      if (type === ATTR_ATTRIBUTE_LIST) spread = true;
       if (type === ATTR_STANDARD_INFORMATION && !nonResident) {
         const value = cursor + buffer.readUInt16LE(cursor + 0x14);
         if (buffer.readUInt32LE(cursor + 0x10) >= 0x24) {
@@ -382,7 +391,9 @@ class MftTable {
         if (buffer[value + 0x41] !== NAMESPACE_DOS) {
           const nameStart = value + 0x42;
           const name = buffer.toString('utf16le', nameStart, nameStart + buffer[value + 0x40]! * 2);
+          const first = this.names[base] === undefined;
           this.addName(base, readRecordNumber(buffer, value), buffer.readUInt16LE(value + 6), name);
+          if (first) firstName = name;
         }
       } else if (type === ATTR_DATA && buffer[cursor + 9] === 0) {
         if (!nonResident) {
@@ -398,6 +409,8 @@ class MftTable {
       }
       cursor += length;
     }
+    // The size comes after the name, or in another record, so a name dropped by addName is put back here.
+    if (firstName !== undefined && (spread || this.size[base]! >= LARGE_FILE_MIN_BYTES)) this.names[base] = firstName;
   }
 
   private addName(record: number, parent: number, parentSeq: number, name: string): void {
@@ -406,15 +419,19 @@ class MftTable {
     let flags = 0;
     if (this.exclusions.name(name)) flags |= EXCLUDED;
     if (!isDir && name.length === 12 && name.toLowerCase() === 'package.json') flags |= PACKAGE_JSON;
+    if (!isDir && isCacheDirTag(name)) flags |= CACHEDIR_TAG;
+    if (!isDir && isNotableName(name)) flags |= NOTABLE_NAME;
     if (this.names[record] === undefined && this.parent[record] === NO_PARENT) {
       this.parent[record] = parent;
       this.parentSeq[record] = parentSeq;
-      // File names are only needed later when path exclusions apply;
+      // File names are only needed later when path exclusions apply or the
+      // file itself is reported (a marker or a notable file);
       // directory names build every path, so they are always kept. A name
       // met in an extension record before its base is kept too, since the
       // base's directory flag is not known yet.
       const baseSeen = (this.flags[record]! & IN_USE) !== 0;
-      this.names[record] = isDir || !baseSeen || this.exclusions.path !== null ? name : '';
+      const keep = isDir || !baseSeen || (flags & NAMED_FILE) !== 0 || this.exclusions.path !== null;
+      this.names[record] = keep ? name : '';
       this.flags[record] |= flags;
       return;
     }
@@ -501,7 +518,7 @@ export function scanMft(options: MftScanOptions): MftScanResult {
       errorCount: 0,
       partial: true,
     };
-    return { rootRecord, filesScanned, bytesSeen, errors: table.torn, markers: [], aborted: true };
+    return { rootRecord, filesScanned, bytesSeen, errors: table.torn, markers: [], notableFiles: [], aborted: true };
   }
 
   return buildTree(table, rootPath, bytesPerCluster, exclusions, options, report);
@@ -517,6 +534,7 @@ function buildTree(
 ): MftScanResult {
   const { count, flags, parent, parentSeq, seq, names } = table;
   const markers: Marker[] = [];
+  const notable = new NotableFileList();
   const emitMarker = (marker: Marker): void => {
     markers.push(marker);
     options.onMarker?.(marker);
@@ -629,12 +647,15 @@ function buildTree(
     bytes[up] += size;
     allocated[up] += clusterAllocation(table.alloc[record]!, clusterSize);
     if (tracked[up] && table.mtime[record]! > newest[up]!) newest[up] = table.mtime[record]!;
-    if ((linkFlags & PACKAGE_JSON) !== 0 && !inNodeModules[up]) {
+    const large = size >= LARGE_FILE_MIN_BYTES && name !== undefined && name.length > 0;
+    if ((linkFlags & NAMED_FILE) !== 0 || large) {
       const base = paths[up]!;
-      emitMarker({
-        kind: 'package-json',
-        path: base.endsWith(sep) ? `${base}package.json` : `${base}${sep}package.json`,
-      });
+      const path = base.endsWith(sep) ? base + name! : base + sep + name!;
+      if ((linkFlags & PACKAGE_JSON) !== 0 && !inNodeModules[up]) emitMarker({ kind: 'package-json', path });
+      if ((linkFlags & CACHEDIR_TAG) !== 0) emitMarker({ kind: 'cachedir-tag', path });
+      if (large || ((linkFlags & NOTABLE_NAME) !== 0 && size >= NOTABLE_MIN_BYTES)) {
+        notable.add({ path, size, mtimeMs: table.mtime[record]! });
+      }
     }
     filesScanned += 1;
     bytesSeen += size;
@@ -698,5 +719,13 @@ function buildTree(
     errorCount: 0,
     partial: false,
   };
-  return { rootRecord, filesScanned, bytesSeen, errors: table.torn, markers, aborted: false };
+  return {
+    rootRecord,
+    filesScanned,
+    bytesSeen,
+    errors: table.torn,
+    markers,
+    notableFiles: notable.toArray(),
+    aborted: false,
+  };
 }

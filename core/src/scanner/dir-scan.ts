@@ -1,6 +1,7 @@
 import { join } from 'node:path';
-import type { Entry, Marker } from '../model/types';
+import type { Entry, Marker, NotableFile } from '../model/types';
 import type { Enumerator } from './enumerator';
+import { isNotableFile, NotableFileList } from './notable-files';
 import { DEFAULT_CLUSTER_SIZE, roundUpToCluster } from '../system/cluster';
 
 export interface DirScanContext {
@@ -25,6 +26,7 @@ export interface DirScanResult {
   entryCount: number;
   childDirs: string[];
   markers: Marker[];
+  notableFiles: NotableFile[];
 }
 
 export function scanDirectory(dir: string, trackMtime: boolean, ctx: DirScanContext): DirScanResult {
@@ -42,7 +44,9 @@ export function scanDirectory(dir: string, trackMtime: boolean, ctx: DirScanCont
     entryCount: 0,
     childDirs: [],
     markers: [],
+    notableFiles: [],
   };
+  let notable: NotableFileList | null = null;
 
   const clusterSize = ctx.clusterSize ?? DEFAULT_CLUSTER_SIZE;
 
@@ -85,6 +89,12 @@ export function scanDirectory(dir: string, trackMtime: boolean, ctx: DirScanCont
       if (trackMtime && entry.mtimeMs > result.newestMtimeMs) result.newestMtimeMs = entry.mtimeMs;
       if (isPackageJsonMarker(dir, entry.name)) {
         result.markers.push({ kind: 'package-json', path: abs });
+      } else if (isCacheDirTag(entry.name)) {
+        result.markers.push({ kind: 'cachedir-tag', path: abs });
+      }
+      if (isNotableFile(entry.name, entry.size)) {
+        notable ??= new NotableFileList();
+        notable.add({ path: abs, size: entry.size, mtimeMs: entry.mtimeMs });
       }
       ctx.onEntry?.({ entries: 1, files: 1, bytes: entry.size, path: dir });
       continue;
@@ -100,7 +110,12 @@ export function scanDirectory(dir: string, trackMtime: boolean, ctx: DirScanCont
     ctx.onEntry?.({ entries: 1, files: 0, bytes: 0, path: dir });
   }
 
+  if (notable) result.notableFiles = notable.toArray();
   return result;
+}
+
+export function isCacheDirTag(name: string): boolean {
+  return name.length === 12 && name.toLowerCase() === 'cachedir.tag';
 }
 
 export function isPackageJsonMarker(dir: string, name: string): boolean {

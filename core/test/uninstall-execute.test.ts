@@ -335,6 +335,23 @@ describe('executeRemoval', () => {
     expect(phases(harness)).toContainEqual(['verify', 'skipped']);
   });
 
+  it('touches nothing when the user answers No to the Windows prompt', async () => {
+    const { run, harness } = createHarness({
+      runUninstaller: async () => ({ exitCode: null, skippedWaiting: false, declined: true }),
+    });
+    const result = await run(makePlan({ leftovers: [leftover({ id: 'file-1' })] }), {
+      selection: ['file-1'],
+      includeUserData: false,
+      runUninstaller: true,
+      quiet: false,
+      degraded: true,
+      elevated: false,
+    });
+    expect(result.ok && result.report.uninstaller).toMatchObject({ ran: false, skippedReason: 'declined' });
+    expect(harness.removed).toEqual([]);
+    expect(harness.deletedKeys).toEqual([]);
+  });
+
   it('uses the silent argv only when quiet is requested and available', async () => {
     const { run, harness } = createHarness();
     const silent = { args: ['/x', '{G}', '/qn', '/norestart'], source: 'msi-default' as const, wellFormed: true };

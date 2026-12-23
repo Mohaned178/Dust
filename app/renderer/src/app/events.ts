@@ -1,5 +1,6 @@
 import type {
   CleanItemResult,
+  CleanProgressPayload,
   DustApi,
   ScanEvent,
   ScanProgressPayload,
@@ -67,6 +68,7 @@ interface Buffer {
   runs: Map<string, Partial<ScanRun>>;
   quickProgress: ScanProgressPayload | undefined;
   cleanItems: Map<string, CleanItemResult[]>;
+  cleanProgress: Map<string, CleanProgressPayload>;
   appSizes: Map<string, number>;
   appIcons: Map<string, string>;
   jobItems: Map<string, { items: number; bytes: number }>;
@@ -78,6 +80,7 @@ function emptyBuffer(): Buffer {
     runs: new Map(),
     quickProgress: undefined,
     cleanItems: new Map(),
+    cleanProgress: new Map(),
     appSizes: new Map(),
     appIcons: new Map(),
     jobItems: new Map(),
@@ -104,8 +107,8 @@ export function startEvents(api: DustApi, scheduler: Scheduler = browserSchedule
     if (batch.runs.size > 0 || batch.quickProgress !== undefined) {
       useScanStore.getState().applyPatches(batch.runs, batch.quickProgress);
     }
-    if (batch.cleanItems.size > 0) {
-      useCleanStore.getState().applyBatch(batch.cleanItems, new Map());
+    if (batch.cleanItems.size > 0 || batch.cleanProgress.size > 0) {
+      useCleanStore.getState().applyBatch(batch.cleanItems, new Map(), batch.cleanProgress);
     }
     if (batch.appSizes.size > 0 || batch.appIcons.size > 0 || batch.jobItems.size > 0) {
       const jobs = new Map<string, (job: UninstallJob) => UninstallJob>();
@@ -153,6 +156,14 @@ export function startEvents(api: DustApi, scheduler: Scheduler = browserSchedule
         break;
       case 'categories':
         runPatch(event.runId).categories = event.categories;
+        buffered();
+        break;
+      case 'found':
+        runPatch(event.runId).found = event.found;
+        buffered();
+        break;
+      case 'clean-progress':
+        buffer.cleanProgress.set(event.cleanId, event.progress);
         buffered();
         break;
       case 'finalize-progress':

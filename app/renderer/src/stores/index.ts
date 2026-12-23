@@ -7,6 +7,7 @@ import { resetDevStore } from './dev';
 import { resetExploreStore } from './explore';
 import { resetHoldingStore } from './holding';
 import { resetHealthStore } from './health';
+import { resetOwnersStore } from './owners';
 import { resetResultsStore } from './results';
 import { resetScanStore } from './scan';
 import { resetStartupStore } from './startup';
@@ -23,6 +24,7 @@ export function resetAllStores(): void {
   resetExploreStore();
   resetHealthStore();
   resetHoldingStore();
+  resetOwnersStore();
   resetResultsStore();
   resetScanStore();
   resetStartupStore();

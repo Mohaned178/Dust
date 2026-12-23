@@ -10,6 +10,8 @@ import type {
   DustApi,
   FolderChildrenOptions,
   FolderChildrenResult,
+  InspectItemResult,
+  ItemOwner,
   ResultsCategoriesState,
   ResultsSearchOptions,
   ResultsSearchResult,
@@ -17,10 +19,9 @@ import type {
   ScanEvent,
   SetPinResult,
   StartAnalyzeResult,
+  RelaunchOutcome,
   StartupDetailsEvent,
-  StartupLaunchHint,
   StartupListResult,
-  StartupRelaunchAction,
   StartupToggleResult,
   SystemInfoLive,
   SystemInfoStatic,
@@ -50,22 +51,25 @@ const api: DustApi = {
     ipcRenderer.invoke(IPC.resultsChildrenGet, root, path, options ?? {}) as Promise<FolderChildrenResult>,
   searchResults: (root: string, query: string, options?: ResultsSearchOptions) =>
     ipcRenderer.invoke(IPC.resultsSearch, root, query, options ?? {}) as Promise<ResultsSearchResult>,
+  getItemOwners: (paths: string[]) => ipcRenderer.invoke(IPC.itemOwners, paths) as Promise<ItemOwner[]>,
+  inspectItem: (root: string, path: string) =>
+    ipcRenderer.invoke(IPC.itemInspect, root, path) as Promise<InspectItemResult>,
+  getAppIcons: (appIds: string[]) => ipcRenderer.invoke(IPC.appIconsGet, appIds) as Promise<Record<string, string>>,
   revealPath: (path: string) => ipcRenderer.invoke(IPC.revealPath, path) as Promise<void>,
   previewClean: (request: CleanPreviewRequest) =>
     ipcRenderer.invoke(IPC.cleanPreview, request) as Promise<CleanPreviewResult>,
   executeClean: (request: CleanExecuteRequest) =>
     ipcRenderer.invoke(IPC.cleanExecute, request) as Promise<CleanExecuteResult>,
+  stopClean: (cleanId: string) => ipcRenderer.invoke(IPC.cleanStop, cleanId) as Promise<void>,
   getDevCleanup: (root: string) => ipcRenderer.invoke(IPC.devCleanupGet, root) as Promise<DevCleanupState>,
   setPin: (path: string, pinned: boolean) => ipcRenderer.invoke(IPC.pinsSet, path, pinned) as Promise<SetPinResult>,
   getStartup: () => ipcRenderer.invoke(IPC.startupList) as Promise<StartupListResult>,
   disableStartupEntry: (id: string) => ipcRenderer.invoke(IPC.startupDisable, id) as Promise<StartupToggleResult>,
   enableStartupEntry: (id: string) => ipcRenderer.invoke(IPC.startupEnable, id) as Promise<StartupToggleResult>,
-  getStartupLaunchHint: () => ipcRenderer.invoke(IPC.startupHint) as Promise<StartupLaunchHint | null>,
   getSystemInfo: (force?: boolean) =>
     ipcRenderer.invoke(IPC.systemInfoGet, force === true) as Promise<SystemInfoStatic>,
   getSystemInfoLive: () => ipcRenderer.invoke(IPC.systemInfoLive) as Promise<SystemInfoLive>,
-  relaunchElevated: (startupToggleId?: string, action?: StartupRelaunchAction) =>
-    ipcRenderer.invoke(IPC.relaunchElevated, startupToggleId, action) as Promise<void>,
+  relaunchElevated: () => ipcRenderer.invoke(IPC.relaunchElevated) as Promise<RelaunchOutcome>,
   listUninstallApps: (force?: boolean) =>
     ipcRenderer.invoke(IPC.uninstallList, force === true) as Promise<UninstallListResult>,
   previewUninstall: (appId: string, options?: UninstallPreviewOptions) =>
@@ -77,7 +81,7 @@ const api: DustApi = {
   skipUninstallWaiting: () => ipcRenderer.invoke(IPC.uninstallSkipWaiting) as Promise<void>,
   getUninstallLaunchHint: () => ipcRenderer.invoke(IPC.uninstallHint) as Promise<UninstallLaunchHint | null>,
   relaunchElevatedUninstall: (jobId: string) =>
-    ipcRenderer.invoke(IPC.relaunchElevatedUninstall, jobId) as Promise<void>,
+    ipcRenderer.invoke(IPC.relaunchElevatedUninstall, jobId) as Promise<RelaunchOutcome>,
   getUpdateStatus: () => ipcRenderer.invoke(IPC.updatesGet) as Promise<UpdateStatus>,
   checkForUpdates: () => ipcRenderer.invoke(IPC.updatesCheck) as Promise<UpdateStatus>,
   installUpdate: () => ipcRenderer.invoke(IPC.updatesInstall) as Promise<void>,

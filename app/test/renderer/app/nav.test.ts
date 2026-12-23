@@ -38,21 +38,9 @@ describe('nav store', () => {
 });
 
 describe('launch hints', () => {
-  it('opens Startup with the notice for a relaunched toggle', async () => {
-    const notice = { entryId: 'e1', name: 'Acme', to: 'disabled' as const };
-    await applyLaunchHints(makeApi({ getStartupLaunchHint: async () => ({ open: true, notice }) }));
-    expect(useNavStore.getState().page).toBe('startup');
-    expect(useNavStore.getState().params.startup).toEqual({ notice });
-  });
-
-  it('prefers resuming an uninstall when both hints are set', async () => {
+  it('opens Apps to resume an uninstall', async () => {
     const hint = { open: true, appId: 'a1', notice: null, stalePending: false, runningJobId: 'j1' };
-    await applyLaunchHints(
-      makeApi({
-        getStartupLaunchHint: async () => ({ open: true, notice: null }),
-        getUninstallLaunchHint: async () => hint,
-      }),
-    );
+    await applyLaunchHints(makeApi({ getUninstallLaunchHint: async () => hint }));
     expect(useNavStore.getState().page).toBe('apps');
     expect(useNavStore.getState().params.apps).toEqual({ hint });
   });

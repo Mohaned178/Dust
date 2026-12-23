@@ -8,6 +8,7 @@ import type {
   UninstallRunOutcome,
 } from '../../../../src/shared/ipc';
 import { useApi } from '../../lib/api';
+import { relaunchProblem } from '../../lib/relaunch';
 import { formatBytes, formatCount } from '../../lib/format';
 import { useAppsStore } from '../../stores/apps';
 import { Badge, GradePill } from '../../ui/Badge';
@@ -68,7 +69,8 @@ function newJobId(): string {
 
 /** The exception's own words are for the log, not for the user. */
 const STEP_FAILED = 'Dust could not finish that step. Open Apps to see whether the app is still installed.';
-const RELAUNCH_FAILED = 'Dust could not restart with administrator rights. Nothing was changed.';
+const DECLINED_TEXT =
+  'Nothing was changed. This app is installed for everyone on this PC, so Windows asks for approval before it is removed.';
 
 function Waiting({ title, text, action }: { title: string; text: string; action?: ReactNode }) {
   return (
@@ -173,13 +175,13 @@ function ReviewBody({
           action={
             canRelaunch ? (
               <Button variant="secondary" loading={relaunching} onClick={onRelaunch}>
-                Relaunch as administrator
+                Restart as administrator
               </Button>
             ) : undefined
           }
         >
           Some items need administrator rights and will be left alone.
-          {canRelaunch ? ' Relaunch Dust as administrator to remove them.' : ''}
+          {canRelaunch ? ' To remove them too, you can restart Dust as administrator.' : ''}
         </Notice>
       ) : null}
       {relaunchError !== null ? <Notice variant="warning">{relaunchError}</Notice> : null}
@@ -356,7 +358,8 @@ export function UninstallWizard({ open, onClose, app, elevated, onChanged }: Uni
       }
       const outcome: UninstallRunOutcome = result.outcome;
       if (outcome.rebootRequired) setStep({ name: 'reboot' });
-      else if (!outcome.verifiedGone) setStep({ name: 'still-installed', message: null });
+      else if (!outcome.verifiedGone)
+        setStep({ name: 'still-installed', message: outcome.skippedReason === 'declined' ? DECLINED_TEXT : null });
       else await scanLeftovers('uninstalled');
     } catch {
       if (mounted.current) setStep({ name: 'error', message: STEP_FAILED });
@@ -400,8 +403,9 @@ export function UninstallWizard({ open, onClose, app, elevated, onChanged }: Uni
     setRelaunchError(null);
     api
       .relaunchElevatedUninstall(planId)
-      .catch(() => {
-        if (mounted.current) setRelaunchError(RELAUNCH_FAILED);
+      .catch(() => 'failed' as const)
+      .then((outcome) => {
+        if (mounted.current) setRelaunchError(relaunchProblem(outcome));
       })
       .finally(() => {
         if (mounted.current) setRelaunching(false);

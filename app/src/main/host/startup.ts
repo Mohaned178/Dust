@@ -13,23 +13,43 @@ import type {
   StartupEntry,
   StartupListResult,
   StartupListState,
+  StartupToggleRefusal,
   StartupToggleResult,
 } from '../../shared/ipc';
+import type { ElevatedTasks } from '../elevated/tasks';
 
 export const PUBLISHER_TTL_MS = 5 * 60_000;
 
+const MACHINE_TOGGLE_MESSAGES: Record<StartupToggleRefusal, string> = {
+  'not-found': 'This startup entry no longer exists.',
+  protected: 'Protected by Dust. This entry cannot be changed.',
+  'needs-admin': 'Changing this entry needs Dust to be started as administrator. You can do that from Settings.',
+  conflict: 'This entry was changed by another app in the meantime.',
+  'windows-disabled': 'This entry is disabled in Windows. Change it from Task Manager or Windows Settings.',
+  failed: "Couldn't change this startup entry.",
+  declined: 'Nothing was changed. This entry is shared by everyone on this PC, so Windows asks for approval first.',
+};
+
 export interface StartupService {
   list(): Promise<StartupListResult>;
-  disable(id: string): Promise<StartupToggleResult>;
-  enable(id: string): Promise<StartupToggleResult>;
+  /** Without `ask`, an entry that needs an administrator is refused instead of showing the Windows prompt. */
+  disable(id: string, options?: ToggleOptions): Promise<StartupToggleResult>;
+  enable(id: string, options?: ToggleOptions): Promise<StartupToggleResult>;
   removeBackup(id: string): Promise<StartupToggleResult>;
   records(): Promise<StartupEntryRecord[]>;
   /** Publishers and icons arrive after list() returns; this reports them as they become known. */
   onDetails(listener: (event: StartupDetailsEvent) => void): () => void;
 }
 
+export interface ToggleOptions {
+  /** The user asked for exactly this change, so Windows may ask for administrator rights. */
+  ask?: boolean;
+}
+
 export interface StartupServiceDeps {
   store: StartupStore;
+  /** Changes a machine-wide entry through the administrator helper. Unset when Dust itself runs as administrator. */
+  machineToggle?: ElevatedTasks['toggleStartup'];
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   loadPublisher?: (executablePaths: string[]) => Promise<Map<string, string>>;
@@ -223,18 +243,47 @@ export function createStartupService(deps: StartupServiceDeps): StartupService {
     return { ok: true, state: toState(result.entries) };
   }
 
+  async function toggle(
+    id: string,
+    action: 'enable' | 'disable',
+    options: ToggleOptions | undefined,
+  ): Promise<StartupToggleResult> {
+    const refuse = (reason: StartupToggleRefusal): StartupToggleResult => ({
+      ok: false,
+      reason,
+      message: MACHINE_TOGGLE_MESSAGES[reason],
+    });
+    if (options?.ask === true && deps.machineToggle !== undefined) {
+      const entry = (await records()).find((candidate) => candidate.id === id);
+      const from = action === 'disable' ? 'enabled' : 'disabled';
+      if (entry?.requiresAdmin === true && !entry.protected && entry.state === from) {
+        // An older, elevated Dust moved the shortcut to a folder of this user. The helper trusts nothing in there.
+        if (entry.source === 'startup-folder-common' && entry.disabledKind === 'dust') return refuse('needs-admin');
+        const outcome = await deps.machineToggle(id, action);
+        deps.store.registry.invalidate?.();
+        if (!outcome.ok) return refuse(outcome.reason);
+        const updated = await records();
+        const now = updated.find((candidate) => candidate.id === id);
+        return now !== undefined && now.state !== from ? { ok: true, state: toState(updated) } : refuse('failed');
+      }
+    }
+    return apply(await (action === 'disable' ? disableStartupEntry : enableStartupEntry)(id, deps.store));
+  }
+
+  async function records(): Promise<StartupEntryRecord[]> {
+    try {
+      return await listStartupEntries(deps.store);
+    } catch {
+      return [];
+    }
+  }
+
   return {
     list,
-    disable: async (id) => apply(await disableStartupEntry(id, deps.store)),
-    enable: async (id) => apply(await enableStartupEntry(id, deps.store)),
+    disable: (id, options) => toggle(id, 'disable', options),
+    enable: (id, options) => toggle(id, 'enable', options),
     removeBackup: async (id) => apply(await removeStartupBackup(id, deps.store)),
-    records: async () => {
-      try {
-        return await listStartupEntries(deps.store);
-      } catch {
-        return [];
-      }
-    },
+    records,
     onDetails: (listener) => {
       listeners.add(listener);
       return () => {

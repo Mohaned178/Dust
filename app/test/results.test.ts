@@ -11,6 +11,7 @@ import {
   summarizeCategories,
   toResultRow,
 } from '../src/main/host/results';
+import { CATEGORY_ORDER } from '../src/shared/categories';
 import type { ResultMatch } from '../src/shared/ipc';
 
 const ENV = { systemRoot: 'C:\\Windows', programData: 'C:\\ProgramData', userProfile: 'C:\\Users\\x' };
@@ -273,7 +274,7 @@ describe('applyMatchesToRows', () => {
       {
         path: 'C:\\Temp',
         bytes: 10,
-        ruleId: 'cache-discovery',
+        ruleId: 'detected-caches',
         category: 'app-caches',
         grade: 'safe',
         evidence: 'GPU shader cache',
@@ -283,7 +284,7 @@ describe('applyMatchesToRows', () => {
 
     applyMatchesToRows(rows, matches);
 
-    expect(rows[0]?.action).toMatchObject({ ruleId: 'cache-discovery', origin: 'detected' });
+    expect(rows[0]?.action).toMatchObject({ ruleId: 'detected-caches', origin: 'detected' });
   });
 });
 
@@ -335,19 +336,20 @@ describe('applyFindingsToRows', () => {
 describe('summarizeCategories', () => {
   it('rolls rules up per category in fixed order and keeps empty rows', () => {
     const rows = summarizeCategories([
-      { ruleId: 'cache-chrome', category: 'app-caches', bytes: 10, items: 1 },
-      { ruleId: 'cache-edge', category: 'app-caches', bytes: 5, items: 2 },
+      { ruleId: 'detected-caches', category: 'app-caches', bytes: 10, items: 1 },
+      { ruleId: 'explorer-caches', category: 'app-caches', bytes: 5, items: 2 },
       { ruleId: 'system-temp', category: 'temp', bytes: 7, items: 1 },
       { ruleId: 'mystery', category: 'nonsense', bytes: 99, items: 9 },
     ]);
 
-    expect(rows.map((row) => row.category)).toEqual(['temp', 'recycle-bin', 'npm-cache', 'app-caches', 'npm-projects']);
+    expect(rows.map((row) => row.category)).toEqual(CATEGORY_ORDER);
+    expect(new Set(CATEGORY_ORDER).size).toBe(6);
     expect(rows[0]).toMatchObject({ label: 'Temp', bytes: 7, items: 1 });
-    expect(rows[3]).toMatchObject({
-      label: 'App caches',
+    expect(rows.find((row) => row.category === 'app-caches')).toMatchObject({
+      label: 'Caches',
       bytes: 15,
       items: 3,
-      ruleIds: ['cache-chrome', 'cache-edge'],
+      ruleIds: ['detected-caches', 'explorer-caches'],
     });
     expect(rows[1]).toMatchObject({ bytes: 0, items: 0 });
   });

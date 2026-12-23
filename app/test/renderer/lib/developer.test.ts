@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plainReason, projectSubline } from '../../../renderer/src/lib/developer';
+import { plainReason, projectSubline, recommendedProjects } from '../../../renderer/src/lib/developer';
 import { makeDevProject } from '../../renderer/fakes';
 
 describe('developer helpers', () => {
@@ -24,6 +24,21 @@ describe('developer helpers', () => {
       'Something new.',
     ]);
     for (const line of plain) expect(line).not.toMatch(/phase/i);
+  });
+
+  it('warns about a tool’s own packages and never selects them as safe', () => {
+    const reason = "Part of a tool's own files. The tool may stop working until its packages are installed again.";
+    const tool = makeDevProject({ offered: true, pinned: false, grade: 'yellow', reasons: [reason] });
+    const own = makeDevProject({ offered: true, pinned: false, grade: 'green', reasons: [] });
+    expect(projectSubline(tool)).toBe(reason);
+    expect(recommendedProjects([{ id: 'dead', label: '', projects: [tool, own] }])).toEqual([own]);
+  });
+
+  it('says that a project in Temp is cleaned with the temporary files', () => {
+    const reasons = ['in the Temp folder — cleaned with the temporary files once it is a day old'];
+    expect(projectSubline(makeDevProject({ offered: false, reasons }))).toBe(
+      'In the Temp folder. Dust cleans it with the temporary files.',
+    );
   });
 
   it('joins several reasons once each', () => {

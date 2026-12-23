@@ -7,9 +7,10 @@ export const DEFAULT_POOL_LIMITS: PoolLimits = {
   batchMaxItems: 500,
 };
 
-export function defaultWorkerCount(): number {
-  const parallelism = availableParallelism();
-  return Math.min(8, Math.max(4, parallelism - 1));
+// One core stays free for the window. Two workers is the least that still keeps
+// a disk busy while the other one adds up sizes.
+export function defaultWorkerCount(parallelism = availableParallelism()): number {
+  return Math.min(8, Math.max(2, parallelism - 1));
 }
 
 export const HDD_WORKERS = 2;

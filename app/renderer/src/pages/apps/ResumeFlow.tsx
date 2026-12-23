@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { RemovalReport, UninstallItemPreview, UninstallPreview } from '../../../../src/shared/ipc';
 import { useApi } from '../../lib/api';
+import { relaunchProblem } from '../../lib/relaunch';
 import { formatBytes, formatCount } from '../../lib/format';
 import {
   UNINSTALL_PHASES,
@@ -43,7 +44,6 @@ function previewMessage(result: { reason: string; message?: string }): string {
 
 /** The exception's own words are for the log, not for the user. */
 const PLAN_FAILED = 'Dust could not build the removal plan. Nothing was changed.';
-const RELAUNCH_FAILED = 'Dust could not restart with administrator rights. Nothing was changed.';
 const RUN_FAILED = 'Dust could not finish the removal. Open Apps to see what is left.';
 
 function PhaseMarker({ status }: { status: string }) {
@@ -301,13 +301,10 @@ export function ResumeFlow({ open, onClose, appId, adoptJobId, elevated, onChang
     const id = preview.planId;
     const needsAdmin = preview.totals.adminItems > 0 || preview.uninstaller?.requiresAdmin === true;
     if (needsAdmin && !elevated) {
-      try {
-        await api.relaunchElevatedUninstall(id);
-      } catch {
-        if (mounted.current) {
-          setError(RELAUNCH_FAILED);
-          setStage('error');
-        }
+      const problem = relaunchProblem(await api.relaunchElevatedUninstall(id).catch(() => 'failed' as const));
+      if (problem !== null && mounted.current) {
+        setError(problem);
+        setStage('error');
       }
       return;
     }

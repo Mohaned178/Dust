@@ -1,9 +1,13 @@
 import type {
+  AboutKind,
   ActionGrade,
   CategoryId,
   DisplayGrade,
   DriveType,
+  ItemInspection,
+  ItemOwner,
   LeftoverClass,
+  MatchAbout,
   RemovalReport,
   RemovalTotals,
   StartupSource,
@@ -22,15 +26,18 @@ export const IPC = {
   resultsSummaryGet: 'dust:results:summary',
   resultsChildrenGet: 'dust:results:children',
   resultsSearch: 'dust:results:search',
+  itemOwners: 'dust:items:owners',
+  itemInspect: 'dust:items:inspect',
+  appIconsGet: 'dust:apps:icons',
   revealPath: 'dust:shell:reveal',
   cleanPreview: 'dust:clean:preview',
   cleanExecute: 'dust:clean:execute',
+  cleanStop: 'dust:clean:stop',
   devCleanupGet: 'dust:dev-cleanup:get',
   pinsSet: 'dust:pins:set',
   startupList: 'dust:startup:list',
   startupDisable: 'dust:startup:disable',
   startupEnable: 'dust:startup:enable',
-  startupHint: 'dust:startup:hint',
   startupEvent: 'dust:startup:event',
   systemInfoGet: 'dust:system-info:get',
   systemInfoLive: 'dust:system-info:live',
@@ -53,7 +60,7 @@ export const IPC = {
   holdingRetentionSet: 'dust:holding:retention',
 } as const;
 
-export type { RemovalReport, StartupSource, SystemInfoLive, SystemInfoStatic };
+export type { ItemInspection, ItemOwner, RemovalReport, StartupSource, SystemInfoLive, SystemInfoStatic };
 
 export type ScanKind = 'analyze' | 'quick-clean' | 'uninstall';
 
@@ -70,6 +77,45 @@ export interface ScanProgressPayload {
   dirsCompleted: number;
   errors: number;
   elapsedMs: number;
+  /** The largest folders directly on the drive, by what has been read of them. */
+  areas?: ScanArea[];
+}
+
+export interface ScanArea {
+  name: string;
+  bytes: number;
+}
+
+/** Something that can be cleaned, right when the scan recognises it. */
+export interface FoundItem {
+  path: string;
+  owner: string;
+  kind: AboutKind | null;
+  bytes: number;
+  grade: ActionGrade;
+}
+
+export interface FoundPayload {
+  items: number;
+  bytes: number;
+  /** The last few, newest first. */
+  latest: FoundItem[];
+}
+
+export type InspectItemResult =
+  | { ok: true; inspection: ItemInspection }
+  /** Only items of the last scan or plan can be looked at. */
+  | { ok: false; reason: 'not-listed' | 'failed' };
+
+export interface CleanProgressPayload {
+  /** The item being cleaned now. */
+  itemPath: string;
+  currentPath: string;
+  /** Files deleted and bytes freed so far, in all items together. */
+  files: number;
+  bytes: number;
+  /** What the plan expects to delete. */
+  plannedBytes: number;
 }
 
 export interface ResultAction {
@@ -77,12 +123,15 @@ export interface ResultAction {
   category: CategoryId;
   grade: ActionGrade;
   evidence: string;
+  /** What it is. Unset only for an item of an older saved scan. */
+  about?: MatchAbout;
   origin?: 'detected';
 }
 
 export interface ResultMatch extends ResultAction {
   path: string;
   bytes: number;
+  adminRequired?: boolean;
 }
 
 export interface ResultRow {
@@ -109,6 +158,8 @@ export interface CategorySummaryRow {
   category: CategoryId;
   label: string;
   bytes: number;
+  /** How much of `bytes` Quick clean takes: no review items but the Recycle Bin, nothing that needs an administrator. */
+  quickBytes?: number;
   items: number;
   ruleIds: string[];
 }
@@ -138,6 +189,14 @@ export interface ResultsCategoriesState {
 export interface ResultsSummaryState extends ResultsCategoriesState {
   /** Up to 200 rows per category, largest first. */
   contributors: Record<CategoryId, ResultRow[]>;
+  /** Large things that Dust shows but never offers. */
+  notes: SpaceNote[];
+}
+
+export interface SpaceNote {
+  path: string;
+  bytes: number;
+  kind: 'virtual-disk' | 'old-windows';
 }
 
 export interface FolderChildrenOptions {
@@ -186,6 +245,7 @@ export interface CleanItemPreview {
   grade: ActionGrade;
   recovery: CleanRecovery;
   evidence: string;
+  about?: MatchAbout;
   action: 'delete-path' | 'empty-recycle-bin';
   adminRequired: boolean;
 }
@@ -218,7 +278,26 @@ export interface CleanExecuteRequest {
   cleanId: string;
   planId: string;
   acknowledge?: string[];
+  /** Items marked `adminRequired` that the user ticked. Without it those items are left alone. */
+  adminPaths?: string[];
 }
+
+/** Why an item that needs an administrator was not cleaned. */
+export type CleanItemReason =
+  /** The user answered No to the Windows prompt. */
+  | 'admin-declined'
+  /** Windows did not give administrator rights, or could not start the helper. */
+  | 'admin-unavailable'
+  /** The helper stopped before it got to this item, or took too long. */
+  | 'admin-stopped'
+  /** It may still be needed, and an undoable copy cannot be kept this way. */
+  | 'kept-for-review'
+  /** The helper looked again and this is no longer something to clean. */
+  | 'no-longer-offered'
+  /** It is protected, or could not be deleted in a safe way. */
+  | 'not-safe'
+  /** The user pressed Stop before it was finished. What was deleted until then stays deleted. */
+  | 'stopped';
 
 export interface CleanItemResult {
   ruleId: string;
@@ -233,6 +312,13 @@ export interface CleanItemResult {
   restoreCommand: string | null;
   /** Bytes moved to the holding area (undoable) instead of deleted. */
   heldBytes: number;
+  /** The folder itself is still there: only its old contents were taken, whatever the status says. */
+  folderKept?: boolean;
+  /** Entries kept because they are recent and may still be in use. Not errors. */
+  keptRecent?: number;
+  /** Some of the files that were in use. `skippedLocked` is the exact number. */
+  locked?: string[];
+  reason?: CleanItemReason;
 }
 
 export interface CleanReport {
@@ -251,6 +337,8 @@ export interface CleanReport {
   heldBytes: number;
   /** Holding session to undo, or null when nothing was held. */
   holdSessionId: string | null;
+  /** The user stopped it. Items that were not started are not in `items`. */
+  stopped?: boolean;
 }
 
 export interface HoldingSessionInfo {
@@ -340,6 +428,7 @@ export type ScanEvent =
   | { type: 'quick-clean-progress'; progress: ScanProgressPayload }
   | { type: 'categories'; runId: string; categories: CategorySummaryRow[] }
   | { type: 'finalizing'; runId: string }
+  | { type: 'found'; runId: string; found: FoundPayload }
   | { type: 'finalize-progress'; runId: string; step: string }
   | {
       type: 'finished';
@@ -356,7 +445,10 @@ export type ScanEvent =
     }
   | { type: 'failed'; runId: string; message: string }
   | { type: 'clean-item'; cleanId: string; item: CleanItemResult }
-  | { type: 'cleaned'; cleanId: string; root: string };
+  | { type: 'clean-progress'; cleanId: string; progress: CleanProgressPayload }
+  | { type: 'cleaned'; cleanId: string; root: string }
+  /** The clean is over, whether it worked or not. */
+  | { type: 'clean-ended'; cleanId: string };
 
 export type StartAnalyzeResult =
   | { ok: true; runId: string }
@@ -428,24 +520,25 @@ export interface StartupDetailsEvent {
 export type StartupListResult = { ok: true; state: StartupListState } | { ok: false; message: string };
 
 export type StartupToggleRefusal =
-  'not-found' | 'protected' | 'needs-admin' | 'conflict' | 'windows-disabled' | 'failed';
+  | 'not-found'
+  | 'protected'
+  | 'needs-admin'
+  | 'conflict'
+  | 'windows-disabled'
+  | 'failed'
+  /** The user answered No to the Windows prompt. */
+  | 'declined';
 
 export type StartupToggleResult =
   { ok: true; state: StartupListState } | { ok: false; reason: StartupToggleRefusal; message: string };
 
-export interface StartupNotice {
-  entryId: string;
-  name: string;
-  to: 'enabled' | 'disabled';
-  disabledKind?: StartupDisabledKind;
-}
-
-export type StartupRelaunchAction = 'enable' | 'disable';
-
-export interface StartupLaunchHint {
-  open: boolean;
-  notice: StartupNotice | null;
-}
+/** What came of restarting Dust with administrator rights. */
+export type RelaunchOutcome =
+  | 'started'
+  | 'declined'
+  | 'failed'
+  /** The rights came from another Windows account, where Dust would not see this user's apps and files. */
+  | 'other-account';
 
 export type UninstallCaution = 'hardware' | 'security' | 'runtime';
 
@@ -595,25 +688,33 @@ export interface DustApi {
   getResultsSummary(root: string): Promise<ResultsSummaryState>;
   getFolderChildren(root: string, path: string, options?: FolderChildrenOptions): Promise<FolderChildrenResult>;
   searchResults(root: string, query: string, options?: ResultsSearchOptions): Promise<ResultsSearchResult>;
+  /** Whose files these are, in the order of `paths`. */
+  getItemOwners(paths: string[]): Promise<ItemOwner[]>;
+  /** Reads one offered item from the disk now. Changes nothing. */
+  inspectItem(root: string, path: string): Promise<InspectItemResult>;
+  /** Icons of installed programs as data URLs. Programs without one are left out. */
+  getAppIcons(appIds: string[]): Promise<Record<string, string>>;
   revealPath(path: string): Promise<void>;
   previewClean(request: CleanPreviewRequest): Promise<CleanPreviewResult>;
   executeClean(request: CleanExecuteRequest): Promise<CleanExecuteResult>;
+  /** Stops before the next file. `executeClean` then answers with what was done. */
+  stopClean(cleanId: string): Promise<void>;
   getDevCleanup(root: string): Promise<DevCleanupState>;
   setPin(path: string, pinned: boolean): Promise<SetPinResult>;
   getStartup(): Promise<StartupListResult>;
   disableStartupEntry(id: string): Promise<StartupToggleResult>;
   enableStartupEntry(id: string): Promise<StartupToggleResult>;
-  getStartupLaunchHint(): Promise<StartupLaunchHint | null>;
   getSystemInfo(force?: boolean): Promise<SystemInfoStatic>;
   getSystemInfoLive(): Promise<SystemInfoLive>;
-  relaunchElevated(startupToggleId?: string, action?: StartupRelaunchAction): Promise<void>;
+  /** Dust closes by itself after 'started'; after anything else it simply keeps running. */
+  relaunchElevated(): Promise<RelaunchOutcome>;
   listUninstallApps(force?: boolean): Promise<UninstallListResult>;
   previewUninstall(appId: string, options?: UninstallPreviewOptions): Promise<UninstallPreviewResult>;
   runUninstaller(request: UninstallRunRequest): Promise<UninstallRunResult>;
   executeUninstall(request: UninstallExecuteRequest): Promise<UninstallExecuteResult>;
   skipUninstallWaiting(): Promise<void>;
   getUninstallLaunchHint(): Promise<UninstallLaunchHint | null>;
-  relaunchElevatedUninstall(jobId: string): Promise<void>;
+  relaunchElevatedUninstall(jobId: string): Promise<RelaunchOutcome>;
   getUpdateStatus(): Promise<UpdateStatus>;
   checkForUpdates(): Promise<UpdateStatus>;
   installUpdate(): Promise<void>;

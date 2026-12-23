@@ -258,6 +258,32 @@ describe('ScanCoordinator failure handling', () => {
     expect(h.folders.filter((record) => record.path === join(ROOT, 'a'))).toHaveLength(1);
   }, 5_000);
 
+  it('reports markers and notable files once when a crashed task runs again', async () => {
+    const h = makeHarness(1);
+    const run = h.coordinator.run();
+    const rootOpen = open(ROOT, true, [join(ROOT, 'a')], {
+      notableFiles: [{ path: join(ROOT, 'x.log'), size: 2_000_000, mtimeMs: 1 }],
+    });
+    const childOpen = open(join(ROOT, 'a'), false, [], {
+      notableFiles: [{ path: join(ROOT, 'a', 'y.dmp'), size: 3_000_000, mtimeMs: 2 }],
+    });
+    const markers = [{ kind: 'cachedir-tag' as const, path: join(ROOT, 'a', 'CACHEDIR.TAG') }];
+    const first = h.transports[0]!;
+    first.emit({ type: 'ready' });
+    first.emit({ type: 'batch', batch: { dirOpens: [rootOpen], markers, submits: [], progress: null } });
+    first.exit(1);
+    const replacement = h.transports[1]!;
+    replacement.emit({ type: 'ready' });
+    replacement.emit({
+      type: 'batch',
+      batch: { dirOpens: [rootOpen, childOpen], markers, submits: [], progress: null },
+    });
+
+    const result = await run;
+    expect(result.markers).toEqual(markers);
+    expect(result.notableFiles.map((file) => file.path)).toEqual([join(ROOT, 'a', 'y.dmp'), join(ROOT, 'x.log')]);
+  }, 5_000);
+
   it('does not resurrect a finalized directory when a task crashes twice', async () => {
     const h = makeHarness(1);
     const run = h.coordinator.run();

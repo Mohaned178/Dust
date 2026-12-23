@@ -7,6 +7,7 @@ import { INSTALLED_SOFTWARE_REASON, isInstalledSoftwarePath } from './installed-
 import type { DiscoveredOrphan, DiscoveredUnit } from './discover';
 import { PUBLIC_REGISTRY_HOSTS, parsePackageManager, sampleRegistryHosts } from './manifest';
 import type { LockfileName } from './manifest';
+import { TEMP_FOLDER_REASON, TOOL_FILES_REASON, holdsToolFiles, isInsideAny } from './places';
 import type {
   ActivitySource,
   ClassifyInput,
@@ -50,7 +51,13 @@ function classifyUnit(
   const installedSoftware = isInstalledSoftwarePath(unit.root);
   const restorability: Restorability = installedSoftware
     ? { grade: 'not-offered', reasons: [INSTALLED_SOFTWARE_REASON], restoreCommand: null }
-    : resolveRestorability(unit, input.probe, manager);
+    : isInsideAny(unit.root, input.tempFolders ?? [])
+      ? { grade: 'not-offered', reasons: [TEMP_FOLDER_REASON], restoreCommand: null }
+      : resolveRestorability(unit, input.probe, manager);
+  if (restorability.grade !== 'not-offered' && holdsToolFiles(unit.root, unit.nodeModules, input.userProfile)) {
+    restorability.grade = 'yellow';
+    restorability.reasons.unshift(TOOL_FILES_REASON);
+  }
   const activity = computeActivity(unit, input.tree, input.probe);
   const recency = recencyOf(activity, now, thresholds);
   const pinned = pins.has(canonicalizePath(unit.root).toLowerCase());
@@ -97,6 +104,7 @@ function classifyOrphan(orphan: DiscoveredOrphan, input: ClassifyInput, pins: Se
   const external = input.isExternal?.(parentDir) ?? false;
   const globalInstallRoot = isUnderAnyRoot(orphan.path, input.globalInstallRoots);
   const installedSoftware = isInstalledSoftwarePath(orphan.path);
+  const inTemp = isInsideAny(orphan.path, input.tempFolders ?? []);
   const reasons = ['no manifest or lockfile found — node_modules cannot be recreated'];
   const evidence = ['Orphaned node_modules — no package.json above', 'cannot be recreated'];
   if (globalInstallRoot) {
@@ -106,6 +114,12 @@ function classifyOrphan(orphan: DiscoveredOrphan, input: ClassifyInput, pins: Se
   if (installedSoftware) {
     reasons.unshift(INSTALLED_SOFTWARE_REASON);
     evidence.push(INSTALLED_SOFTWARE_REASON);
+  } else if (inTemp) {
+    reasons.splice(0, reasons.length, TEMP_FOLDER_REASON);
+    evidence.push(TEMP_FOLDER_REASON);
+  } else if (holdsToolFiles(orphan.path, [], input.userProfile)) {
+    reasons.unshift(TOOL_FILES_REASON);
+    evidence.push(TOOL_FILES_REASON);
   }
   return {
     path: orphan.path,
@@ -122,7 +136,7 @@ function classifyOrphan(orphan: DiscoveredOrphan, input: ClassifyInput, pins: Se
       reasons,
       restoreCommand: null,
     },
-    offered: !pinned && !external && !globalInstallRoot && !installedSoftware,
+    offered: !pinned && !external && !globalInstallRoot && !installedSoftware && !inTemp,
     evidence,
   };
 }

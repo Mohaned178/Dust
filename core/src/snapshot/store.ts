@@ -3,6 +3,8 @@ import { mkdir, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { SnapshotCorruptError, parseSnapshot } from './schema';
 import type { SnapshotData } from './schema';
+import type { CategoryId } from '../rules/types';
+import { TOOL_FILES_REASON, isToolFolderPath, regradeToolProjects } from '../projects/places';
 import { DEFAULT_RETENTION_DAYS, RETENTION_DAY_CHOICES } from '../cleaner/holding';
 
 export interface StorePaths {
@@ -49,7 +51,7 @@ export class SnapshotStore {
     }
     let result: SnapshotLoadResult;
     try {
-      result = { kind: 'ok', snapshot: parseSnapshot(raw) };
+      result = { kind: 'ok', snapshot: regradeSaved(parseSnapshot(raw)) };
     } catch (error) {
       result =
         error instanceof SnapshotCorruptError
@@ -144,6 +146,43 @@ export class SnapshotStore {
       return { ok: false, error: messageOf(error) };
     }
   }
+}
+
+/**
+ * Rules that older versions had for one program or tool each. A folder they matched was never checked for what it is,
+ * so it cannot be offered on their word. The next scan finds it again when it really is removable.
+ */
+const RETIRED_RULE = /^(cache-|dev-)|^(npm-cache|app-updaters)$/;
+
+/** Rules that are still there but have moved to another category. */
+const MOVED_RULES: Readonly<Record<string, CategoryId>> = {
+  'crash-dumps': 'logs',
+  'error-reports': 'logs',
+  'system-crash-dumps': 'logs',
+  'explorer-caches': 'app-caches',
+};
+
+function currentRules<T extends { ruleId: string; category: string }>(entries: readonly T[]): T[] {
+  return entries
+    .filter((entry) => !RETIRED_RULE.test(entry.ruleId))
+    .map((entry) =>
+      Object.hasOwn(MOVED_RULES, entry.ruleId) ? { ...entry, category: MOVED_RULES[entry.ruleId]! } : entry,
+    );
+}
+
+/** Reads an older scan by the rules of today: nothing saved may be offered on weaker grounds than a new scan needs. */
+function regradeSaved(snapshot: SnapshotData): SnapshotData {
+  return {
+    ...snapshot,
+    projects: regradeToolProjects(snapshot.projects),
+    categories: currentRules(snapshot.categories),
+    // Tools' own packages need a look first, which older versions did not know.
+    matches: currentRules(snapshot.matches).map((match) =>
+      match.ruleId === 'npm-project-modules' && match.grade === 'safe' && isToolFolderPath(match.path)
+        ? { ...match, grade: 'review', evidence: `${match.evidence} · ${TOOL_FILES_REASON}` }
+        : match,
+    ),
+  };
 }
 
 function isRetentionChoice(value: unknown): value is number {

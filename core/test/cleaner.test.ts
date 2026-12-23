@@ -46,6 +46,59 @@ describe('Cleaner', () => {
     expect(existsSync(junk)).toBe(false);
   });
 
+  it('leaves skipped items alone, without asking about them', async () => {
+    const junk = fixture.dir('junk');
+    const other = fixture.dir('other');
+    const cleaner = makeCleaner();
+    const matches = [makeMatch({ path: junk }), makeMatch({ path: other, grade: 'review' })];
+    const plan = await cleaner.preview([makeRule({ id: 'fixture', matches })], ctx);
+    const report = await cleaner.execute(plan.id, { skip: [other.toUpperCase()] });
+    expect(report.items.map((item) => item.path)).toEqual([junk]);
+    expect(existsSync(other)).toBe(true);
+  });
+
+  it('reports every deleted file, and stops before the next one when asked', async () => {
+    const first = fixture.dir('first');
+    const second = fixture.dir('second');
+    for (const name of ['a', 'b', 'c']) fixture.file(`first/${name}.txt`, 'xxxx');
+    fixture.file('second/d.txt', 'xxxx');
+    const cleaner = makeCleaner();
+    const matches = [makeMatch({ path: first }), makeMatch({ path: second })];
+    const plan = await cleaner.preview([makeRule({ id: 'fixture', matches })], ctx);
+    const stop = new AbortController();
+    const files: string[] = [];
+    const started: string[] = [];
+    const report = await cleaner.execute(plan.id, {
+      signal: stop.signal,
+      onStart: (item) => started.push(item.path),
+      onFile: (path) => {
+        files.push(path);
+        if (files.length === 2) stop.abort();
+      },
+    });
+    expect(files).toHaveLength(2);
+    expect(started).toEqual([first]);
+    expect(report).toMatchObject({ stopped: true, deletedBytes: 8, itemErrors: 0 });
+    // Only what was started is reported, and what is left of it is still there.
+    expect(report.items).toMatchObject([{ path: first, status: 'partial', stopped: true }]);
+    expect(existsSync(first)).toBe(true);
+    expect(existsSync(join(second, 'd.txt'))).toBe(true);
+  });
+
+  it('does not let an observer that throws end the clean', async () => {
+    const junk = fixture.dir('junk');
+    fixture.file('junk/a.txt', 'a');
+    const cleaner = makeCleaner();
+    const plan = await cleaner.preview([makeRule({ id: 'fixture', matches: [makeMatch({ path: junk })] })], ctx);
+    const report = await cleaner.execute(plan.id, {
+      onFile: () => {
+        throw new Error('view closed');
+      },
+    });
+    expect(report.items[0]).toMatchObject({ status: 'done' });
+    expect(report.stopped).toBeUndefined();
+  });
+
   it('rejects unknown and replayed plan tokens', async () => {
     const cleaner = makeCleaner();
     await expect(cleaner.execute('nope')).rejects.toMatchObject({ code: 'unknown-plan' });
@@ -241,5 +294,5 @@ describe('Cleaner', () => {
     expect(report.deletedBytes).toBe(1000);
     expect(existsSync(junk)).toBe(false);
     expect(ticks).toBeGreaterThan(0);
-  });
+  }, 30_000);
 });

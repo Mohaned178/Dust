@@ -1,0 +1,8 @@
+[build]
+# "build" folders are already ignored by git and Prettier across the repository.
+target-dir = "../build"
+
+# Link the C runtime into the program. Without this it needs vcruntime140.dll,
+# which a freshly installed Windows does not have.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -1,3 +1,4 @@
+import { SYSTEM_TEMP_RULE_ID, TEMP_KEEP_NEWER_THAN_MS, isUsableAgeLimit } from '../cleaner/action';
 import type { Rule } from './types';
 
 export class RuleValidationError extends Error {
@@ -22,6 +23,13 @@ export function validateRules(rules: Rule[]): void {
     seen.add(rule.id);
     if (!rule.title || rule.title.trim() === '') {
       throw new RuleValidationError(rule.id, `rule ${rule.id} must have a non-empty title`);
+    }
+    const limit = rule.action.kind === 'delete-path' ? rule.action.keepNewerThanMs : undefined;
+    if (limit !== undefined && !isUsableAgeLimit(limit)) {
+      throw new RuleValidationError(rule.id, `rule ${rule.id} has an unusable age limit`);
+    }
+    if (rule.id === SYSTEM_TEMP_RULE_ID && (limit === undefined || limit < TEMP_KEEP_NEWER_THAN_MS)) {
+      throw new RuleValidationError(rule.id, `rule ${rule.id} must keep files of the last 24 hours`);
     }
   }
 }

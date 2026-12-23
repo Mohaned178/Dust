@@ -4,14 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { App } from '../../../renderer/src/app/App';
 import { useNavStore } from '../../../renderer/src/app/nav';
 import type { DevCleanupState, DevGroup, DevProject, DustApi } from '../../../src/shared/ipc';
-import {
-  makeApi,
-  makeCategories,
-  makeCleanPreview,
-  makeCleanReport,
-  makeDevCleanupState,
-  makeDevProject,
-} from '../../renderer/fakes';
+import { makeApi, makeCleanPreview, makeCleanReport, makeDevCleanupState, makeDevProject } from '../../renderer/fakes';
 
 const MB = 1024 ** 2;
 const DAY = 86_400_000;
@@ -313,29 +306,6 @@ describe('Developer: the rest of the page', () => {
     const summary = await screen.findByText(/Recently cleaned \(1\)/);
     expect(summary).toHaveTextContent('50 MB freed');
     expect(screen.getByRole('button', { name: 'Copy the rebuild command for gone' })).toBeInTheDocument();
-  });
-
-  it('shows the package cache as its own row and links to Clean up', async () => {
-    const user = userEvent.setup();
-    const categories = makeCategories().map((row) =>
-      row.category === 'npm-cache' ? { ...row, bytes: 2 * 1024 * MB, items: 1 } : row,
-    );
-    await openDeveloper({
-      getResultCategories: async (root) => ({
-        source: 'snapshot',
-        root,
-        finishedAt: 1,
-        status: 'complete',
-        rulesStale: false,
-        depthLimited: false,
-        categories,
-      }),
-    });
-    const section = await screen.findByRole('region', { name: 'Toolchain caches' });
-    expect(await within(section).findByText('2.0 GB')).toBeInTheDocument();
-    await user.click(within(section).getByRole('button', { name: /Review in Clean up/ }));
-    expect(useNavStore.getState().page).toBe('cleanup');
-    expect(useNavStore.getState().params.cleanup).toEqual({ view: 'results', root: ROOT, category: 'npm-cache' });
   });
 
   it('asks for a scan when there is none', async () => {

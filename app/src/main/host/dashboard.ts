@@ -1,6 +1,7 @@
 import { RULES_VERSION, volumeRootOf } from '@dust/core';
 import type { SnapshotLoadResult, VolumeInfo, VolumeUsage } from '@dust/core';
 import type { DashboardSnapshotInfo, DashboardState, DashboardVolumeCard, ScanState } from '../../shared/ipc';
+import { cleanableBytes } from '../../shared/categories';
 
 export interface DashboardLiveResult {
   root: string;
@@ -35,7 +36,8 @@ export function buildDashboardState(input: DashboardInput): DashboardState {
     const own = input.snapshotFor?.(volume.root);
     const volumeSnapshot = own !== undefined ? (own.kind === 'ok' ? own.snapshot : null) : snapshot;
     const ownVolume = volumeSnapshot ? volumeRootOf(volumeSnapshot.root) : snapshotVolume;
-    const snapshotMatch = !liveMatch && volumeSnapshot !== null && ownVolume !== null && ownVolume.toLowerCase() === root;
+    const snapshotMatch =
+      !liveMatch && volumeSnapshot !== null && ownVolume !== null && ownVolume.toLowerCase() === root;
 
     let lastAnalyzedAt: number | null = null;
     let lastCleanedAt: number | null = null;
@@ -48,7 +50,7 @@ export function buildDashboardState(input: DashboardInput): DashboardState {
     } else if (snapshotMatch && volumeSnapshot !== null) {
       lastAnalyzedAt = volumeSnapshot.finishedAt;
       lastCleanedAt = volumeSnapshot.cleanedAt;
-      reclaimableBytes = sumBytes(volumeSnapshot.categories);
+      reclaimableBytes = cleanableBytes(volumeSnapshot.categories);
     }
 
     return {
@@ -87,13 +89,9 @@ function describeSnapshot(result: SnapshotLoadResult, appsChangedAt: number | nu
     root: result.snapshot.root,
     finishedAt: result.snapshot.finishedAt,
     scanStatus: result.snapshot.status,
-    reclaimableBytes: sumBytes(result.snapshot.categories),
+    reclaimableBytes: cleanableBytes(result.snapshot.categories),
     cleanedAt: result.snapshot.cleanedAt,
     rulesStale: result.snapshot.rulesVersion !== RULES_VERSION,
     installedAppsStale: appsChangedAt !== null && result.snapshot.finishedAt < appsChangedAt,
   };
-}
-
-function sumBytes(categories: Array<{ bytes: number }>): number {
-  return categories.reduce((sum, entry) => sum + entry.bytes, 0);
 }

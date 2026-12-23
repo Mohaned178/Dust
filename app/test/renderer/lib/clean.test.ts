@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import {
   acknowledgementPaths,
   cleanErrorMessage,
+  cleanFraction,
+  isHeld,
   needsAcknowledgement,
-  recoveryNote,
 } from '../../../renderer/src/lib/clean';
 import type { CleanItemPreview } from '../../../src/shared/ipc';
-import { makeCleanPreview } from '../../renderer/fakes';
+import { makeCleanPreview, makeCleanReport } from '../../renderer/fakes';
 
 const safeItem = makeCleanPreview().items[0]!;
 const reviewItem: CleanItemPreview = { ...safeItem, path: 'C:\\x', grade: 'review' };
@@ -29,13 +30,38 @@ describe('acknowledgement', () => {
   });
 });
 
-describe('recovery notes and messages', () => {
-  it('says how each kind of item comes back', () => {
-    expect(recoveryNote('recycle-bin', [binItem])).toBe('Cannot be recovered');
-    expect(recoveryNote('temp', [safeItem])).toBe('Recreated by the apps that use them');
-    const regenerate = { ...safeItem, recovery: { kind: 'regenerate' as const, text: 'npm install' } };
-    expect(recoveryNote('npm-cache', [regenerate])).toBe('Downloaded again when needed');
-    expect(recoveryNote('npm-cache', [regenerate, safeItem])).toBe('Some items cannot be recovered');
+describe('what a clean does', () => {
+  it('keeps only review folders for undo, not the Recycle Bin and not what needs an administrator', () => {
+    expect(isHeld(safeItem)).toBe(false);
+    expect(isHeld(reviewItem)).toBe(true);
+    expect(isHeld({ ...binItem, grade: 'review' })).toBe(false);
+    expect(isHeld({ ...reviewItem, adminRequired: true })).toBe(false);
+  });
+
+  it('measures progress by size, with the running item by what is deleted of it', () => {
+    const one = { ...safeItem, path: 'C:\\one', bytes: 100 };
+    const two = { ...safeItem, path: 'C:\\two', bytes: 300 };
+    const at = (itemPath: string, bytes: number) => ({
+      itemPath,
+      currentPath: itemPath,
+      files: 1,
+      bytes,
+      plannedBytes: 400,
+    });
+    expect(cleanFraction([one, two], [], null)).toBe(0);
+    expect(cleanFraction([one, two], [], at('C:\\one', 50))).toBe(0.125);
+    // Only 80 of the first 100 could be deleted. The item is over all the same.
+    const done = { ...makeCleanReport().items[0]!, path: 'C:\\one', plannedBytes: 100, deletedBytes: 80 };
+    expect(cleanFraction([one, two], [done], at('C:\\one', 80))).toBe(0.25);
+    expect(cleanFraction([one, two], [done], at('C:\\two', 230))).toBe(0.625);
+    // More than planned: the folder grew. Never full before the end.
+    expect(cleanFraction([one, two], [done], at('C:\\two', 9000))).toBe(0.99);
+  });
+
+  it('counts items when their sizes are not known', () => {
+    const unknown = [1, 2].map((id) => ({ ...safeItem, path: `C:\\${id}`, bytes: 0 }));
+    const done = { ...makeCleanReport().items[0]!, path: 'C:\\1' };
+    expect(cleanFraction(unknown, [done], null)).toBe(0.5);
   });
 
   it('explains refusals without jargon', () => {

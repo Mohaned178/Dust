@@ -137,4 +137,31 @@ describe('applyCleanReport', () => {
     expect(result.map((entry) => entry.path)).toEqual(['C:\\', 'C:\\Temp', 'C:\\Temp\\deep', 'C:\\Other']);
     expect(result[0]?.bytes).toBe(1000);
   });
+
+  it('keeps the row of a folder that stays after a finished clean', () => {
+    const result = applyCleanReport(
+      rows,
+      report([
+        {
+          ruleId: 'system-temp',
+          path: 'C:\\Temp',
+          category: 'temp',
+          action: 'delete-path',
+          status: 'done',
+          plannedBytes: 300,
+          deletedBytes: 100,
+          skippedLocked: 0,
+          errorCount: 0,
+          restoreCommand: null,
+          heldBytes: 50,
+          folderKept: true,
+          keptRecent: 2,
+        },
+      ]),
+    );
+
+    expect(result.map((entry) => entry.path)).toEqual(['C:\\', 'C:\\Temp', 'C:\\Temp\\deep', 'C:\\Other']);
+    expect(result[0]).toMatchObject({ bytes: 850, allocatedBytes: 1850 });
+    expect(result[1]).toMatchObject({ bytes: 150, allocatedBytes: 150, partial: false });
+  });
 });

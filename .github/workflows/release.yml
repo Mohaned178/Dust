@@ -26,6 +26,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Build the native scanner
+        run: npm run build:native -w core -- --required
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test

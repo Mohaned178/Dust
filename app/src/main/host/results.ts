@@ -1,10 +1,11 @@
 import { basename, dirname } from 'node:path';
-import { createDisplayGrader } from '@dust/core';
+import { aboutMatch, createDisplayGrader } from '@dust/core';
 import type {
   AggregateTree,
   CacheFinding,
   CategoryId,
   DisplayGradeReason,
+  MatchAbout,
   SnapshotData,
   SnapshotFolder,
 } from '@dust/core';
@@ -91,13 +92,7 @@ export function buildRowsFromTree(
 ): ResultRow[] {
   const actions = new Map<string, ResultAction>();
   for (const match of matches) {
-    actions.set(pathKey(match.path), {
-      ruleId: match.ruleId,
-      category: match.category,
-      grade: match.grade,
-      evidence: match.evidence,
-      origin: match.origin,
-    });
+    actions.set(pathKey(match.path), toAction(match, match.category));
   }
 
   const rows: ResultRow[] = [];
@@ -126,13 +121,7 @@ export function applyMatchesToRows(rows: ResultRow[], matches: ResultMatch[]): R
   if (matches.length === 0) return rows;
   const actions = new Map<string, ResultAction>();
   for (const match of matches) {
-    actions.set(pathKey(match.path), {
-      ruleId: match.ruleId,
-      category: match.category,
-      grade: match.grade,
-      evidence: match.evidence,
-      origin: match.origin,
-    });
+    actions.set(pathKey(match.path), toAction(match, match.category));
   }
   for (const row of rows) {
     const action = actions.get(pathKey(row.path));
@@ -162,13 +151,7 @@ export function buildRowsFromSnapshot(snapshot: SnapshotData, env?: ResultsEnv):
   const actions = new Map<string, ResultAction>();
   for (const match of snapshot.matches) {
     if (!isCategoryId(match.category)) continue;
-    actions.set(pathKey(match.path), {
-      ruleId: match.ruleId,
-      category: match.category,
-      grade: match.grade,
-      evidence: match.evidence,
-      origin: match.origin,
-    });
+    actions.set(pathKey(match.path), toAction(match, match.category));
   }
   const findings = new Map<string, CacheFinding>();
   for (const finding of snapshot.findings ?? []) {
@@ -230,7 +213,19 @@ interface MatchLike {
   bytes: number;
   grade: 'safe' | 'review';
   evidence: string;
+  about?: MatchAbout;
   origin?: 'detected';
+}
+
+function toAction(match: MatchLike, category: CategoryId): ResultAction {
+  return {
+    ruleId: match.ruleId,
+    category,
+    grade: match.grade,
+    evidence: match.evidence,
+    about: aboutMatch(match.ruleId, match.path, match.about),
+    origin: match.origin,
+  };
 }
 
 /**
@@ -268,13 +263,7 @@ export function rowsForMatches(
           root,
           complete: true,
           childCount: 0,
-          action: {
-            ruleId: match.ruleId,
-            category: match.category,
-            grade: match.grade,
-            evidence: match.evidence,
-            origin: match.origin,
-          },
+          action: toAction(match, match.category),
           env,
         },
       ),

@@ -63,7 +63,7 @@ describe('timed() for async handlers', () => {
       { send: () => {} },
       {
         revealPath: async () => {},
-        relaunchElevated: async () => {},
+        relaunchElevated: async () => 'started' as const,
       },
     );
 
@@ -91,7 +91,7 @@ describe('timed() for async handlers', () => {
       { send: () => {} },
       {
         revealPath: async () => {},
-        relaunchElevated: async () => {},
+        relaunchElevated: async () => 'started' as const,
       },
     );
 
@@ -110,7 +110,7 @@ describe('timed() for async handlers', () => {
       { send: () => {} },
       {
         revealPath: async () => {},
-        relaunchElevated: async () => {},
+        relaunchElevated: async () => 'started' as const,
       },
     );
 

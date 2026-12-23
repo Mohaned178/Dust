@@ -113,52 +113,67 @@ export class HoldingStore {
   }
 
   hold(sessionId: string, path: string, bytes: number): HoldResult {
+    return this.holdMany(sessionId, [{ path, bytes }])[0]!;
+  }
+
+  /** Holds several paths with one save of the manifest before the moves and one after. One result per item. */
+  holdMany(sessionId: string, items: ReadonlyArray<{ path: string; bytes: number }>): HoldResult[] {
     assertSessionId(sessionId);
-    const original = normalize(path);
-    const root = this.holdingRootFor(original);
-    if (root === null) return { status: 'failed', code: 'HOLD-UNSUPPORTED-PATH' };
-
-    try {
-      lstatSync(original);
-    } catch (error) {
-      return codeOf(error) === 'ENOENT' ? { status: 'already-gone' } : { status: 'failed', code: codeOf(error) };
-    }
-
     const manifest = this.read(sessionId) ?? {
       v: HOLDING_MANIFEST_VERSION,
       id: sessionId,
       createdAt: this.now(),
       entries: [],
     };
-    const sessionDir = join(root, sessionId);
-    const held = join(sessionDir, `${manifest.entries.length}-${basename(original)}`);
-    const entry: HoldEntry = { original, held, bytes, state: 'pending' };
-
-    try {
-      this.ensureHoldingRoot(root);
-      mkdirSync(sessionDir, { recursive: true });
+    const moves: Array<{ index: number; entry: HoldEntry }> = [];
+    const results = items.map(({ path, bytes }, index): HoldResult => {
+      const original = normalize(path);
+      const root = this.holdingRootFor(original);
+      if (root === null) return { status: 'failed', code: 'HOLD-UNSUPPORTED-PATH' };
+      try {
+        lstatSync(original);
+      } catch (error) {
+        return codeOf(error) === 'ENOENT' ? { status: 'already-gone' } : { status: 'failed', code: codeOf(error) };
+      }
+      const sessionDir = join(root, sessionId);
+      try {
+        this.ensureHoldingRoot(root);
+        mkdirSync(sessionDir, { recursive: true });
+      } catch (error) {
+        return { status: 'failed', code: `HOLD-${codeOf(error)}` };
+      }
+      const held = join(sessionDir, `${manifest.entries.length}-${basename(original)}`);
+      const entry: HoldEntry = { original, held, bytes, state: 'pending' };
       manifest.entries.push(entry);
-      this.write(manifest);
-    } catch (error) {
-      return { status: 'failed', code: `HOLD-${codeOf(error)}` };
-    }
+      moves.push({ index, entry });
+      return { status: 'held' };
+    });
+    if (moves.length === 0) return results;
 
     try {
-      renameSync(original, held);
+      this.write(manifest);
     } catch (error) {
-      manifest.entries.pop();
-      this.writeOrRemove(manifest);
-      const code = codeOf(error);
-      return { status: 'failed', code: LOCKED_CODES.has(code) ? 'HOLD-IN-USE' : `HOLD-${code}` };
+      for (const { index } of moves) results[index] = { status: 'failed', code: `HOLD-${codeOf(error)}` };
+      return results;
     }
 
-    entry.state = 'held';
+    for (const { index, entry } of moves) {
+      try {
+        renameSync(entry.original, entry.held);
+        entry.state = 'held';
+      } catch (error) {
+        // Stays in the manifest as never moved, so a later item cannot get the same held name.
+        entry.state = 'restored';
+        const code = codeOf(error);
+        results[index] = { status: 'failed', code: LOCKED_CODES.has(code) ? 'HOLD-IN-USE' : `HOLD-${code}` };
+      }
+    }
     try {
-      this.write(manifest);
+      this.settle(manifest);
     } catch {
-      /* the entry stays pending; recover() settles it from the file system */
+      /* the entries stay pending on disk; recover() settles them from the file system */
     }
-    return { status: 'held' };
+    return results;
   }
 
   list(): HoldingSession[] {
@@ -288,15 +303,6 @@ export class HoldingStore {
       return;
     }
     this.remove(manifest);
-  }
-
-  private writeOrRemove(manifest: HoldManifest): void {
-    try {
-      if (manifest.entries.length === 0) this.remove(manifest);
-      else this.write(manifest);
-    } catch {
-      /* recover() settles anything left behind */
-    }
   }
 
   private remove(manifest: HoldManifest): void {

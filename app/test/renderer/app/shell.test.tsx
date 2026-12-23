@@ -1,10 +1,11 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../../../renderer/src/app/App';
 import { ErrorBoundary } from '../../../renderer/src/app/ErrorBoundary';
 import { useDialogs } from '../../../renderer/src/app/dialogs';
+import { useNavStore } from '../../../renderer/src/app/nav';
 import type { PageId } from '../../../renderer/src/app/nav';
 import { PAGES } from '../../../renderer/src/app/pages';
 import type { PageDefinition } from '../../../renderer/src/app/pages';
@@ -13,7 +14,7 @@ import { Dialog } from '../../../renderer/src/ui/Dialog';
 import { useToast } from '../../../renderer/src/ui/toast-store';
 import { makeApi } from '../../renderer/fakes';
 
-const NAV_LABELS = ['Home', 'Clean up', 'Apps', 'Startup', 'PC Health', 'Developer', 'Settings'];
+const NAV_LABELS = ['Home', 'Clean up', 'Apps', 'Startup', 'PC Health', 'Settings'];
 
 describe('app shell', () => {
   it('opens a placeholder page from every nav item', async () => {
@@ -41,6 +42,19 @@ describe('app shell', () => {
           .filter((button) => button.hasAttribute('aria-current')),
       ).toHaveLength(1);
     }
+  });
+
+  it('opens Developer from outside the sidebar, marks Clean up and leads back to it', async () => {
+    const user = userEvent.setup();
+    render(<App api={makeApi()} />);
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    act(() => useNavStore.getState().navigate('developer'));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Developer' })).toBeVisible();
+    expect(within(nav).queryByRole('button', { name: 'Developer' })).not.toBeInTheDocument();
+    expect(within(nav).getByRole('button', { name: 'Clean up' })).toHaveAttribute('aria-current', 'page');
+
+    await user.click(screen.getAllByRole('button', { name: 'Clean up' }).find((button) => !nav.contains(button))!);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Clean up' })).toBeVisible();
   });
 
   it('moves focus to the page heading after navigating, including to a page that is still loading', async () => {
@@ -87,7 +101,7 @@ function testPages(ids: PageId[]): PageDefinition[] {
   return ids.map((id) => {
     const source = PAGES.find((page) => page.id === id);
     if (source === undefined) throw new Error(`no page ${id}`);
-    return { ...source, label: id, Component: () => <TestPage id={id} /> };
+    return { ...source, parent: undefined, label: id, Component: () => <TestPage id={id} /> };
   });
 }
 
@@ -239,7 +253,7 @@ describe('icon rail', () => {
     expect(within(nav).getByRole('button', { name: 'Apps' })).toBeInTheDocument();
 
     // The tooltip code loads lazily; wait until the buttons are wrapped so the focus below is not lost to the swap.
-    await waitFor(() => expect(nav.querySelectorAll('[data-state]')).toHaveLength(7));
+    await waitFor(() => expect(nav.querySelectorAll('[data-state]')).toHaveLength(6));
     await user.tab();
     await user.keyboard('{Tab}');
     expect(within(nav).getByRole('button', { name: 'Clean up' })).toHaveFocus();

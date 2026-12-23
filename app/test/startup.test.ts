@@ -13,10 +13,8 @@ import type {
   StartupStore,
 } from '@dust/core';
 import { encodeBackupEnvelope, entryId, parseBackupEnvelope } from '@dust/core';
-import type { EngineHost } from '../src/main/host/engine-host';
 import { createStartupService, executableFromCommand } from '../src/main/host/startup';
-import { applyPendingStartupToggle, parsePendingStartupToggle } from '../src/main/startup-launch';
-import type { StartupDetailsEvent, StartupEntry } from '../src/shared/ipc';
+import type { StartupDetailsEvent } from '../src/shared/ipc';
 
 function emptyRun(): Record<RunSource, RunValue[]> {
   return { 'hkcu-run': [], 'hklm-run': [], 'hklm-run-wow64': [] };
@@ -351,131 +349,57 @@ describe('createStartupService', () => {
   });
 });
 
-describe('pending elevated toggle', () => {
-  function hostWith(entries: StartupEntry[]): {
-    host: EngineHost;
-    disable: ReturnType<typeof vi.fn>;
-    enable: ReturnType<typeof vi.fn>;
-  } {
-    const counts = {
-      total: entries.length,
-      enabled: entries.filter((entry) => entry.state === 'enabled').length,
-      disabled: entries.filter((entry) => entry.state === 'disabled').length,
-    };
-    const disable = vi.fn(async () => ({ ok: true as const, state: { entries, counts, loadedAt: 1 } }));
-    const enable = vi.fn(async () => ({ ok: true as const, state: { entries, counts, loadedAt: 1 } }));
-    const host = {
-      getStartup: async () => ({ ok: true as const, state: { entries, counts, loadedAt: 1 } }),
-      disableStartup: disable,
-      enableStartup: enable,
-    } as unknown as EngineHost;
-    return { host, disable, enable };
+describe('machine-wide entries', () => {
+  const machineId = entryId('hklm-run', 'Updater');
+
+  function machineStore() {
+    const registry = new MemoryRegistry();
+    registry.run['hklm-run'] = [{ name: 'Updater', command: 'C:\\Tools\\updater.exe' }];
+    const invalidate = vi.fn();
+    const store: StartupStore = { registry: Object.assign(registry, { invalidate }), folders: new MemoryFolders() };
+    return { registry, invalidate, store };
   }
 
-  const enabledEntry: StartupEntry = {
-    id: 'a1b2c3d4e5f60718',
-    name: 'Discord',
-    publisher: null,
-    command: discordCommand,
-    source: 'hkcu-run',
-    state: 'enabled',
-    disabledKind: null,
-    protected: false,
-    requiresAdmin: false,
-    disabledAt: null,
-    iconDataUrl: null,
-  };
-  const windowsDisabledEntry: StartupEntry = {
-    ...enabledEntry,
-    id: 'd4e5f607182930a1',
-    name: 'OneDrive',
-    state: 'disabled',
-    disabledKind: 'windows',
-  };
-
-  it('parses well-formed toggle and enable arguments', () => {
-    expect(parsePendingStartupToggle(['electron', '.'])).toEqual({
-      requested: false,
-      id: null,
-      action: 'disable',
+  it('are changed by the administrator helper, and the list is read again', async () => {
+    const { registry, invalidate, store } = machineStore();
+    const machineToggle = vi.fn(async () => {
+      registry.windowsDisabled['hklm-run'] = ['Updater'];
+      return { ok: true as const };
     });
-    expect(parsePendingStartupToggle(['electron', '--dust-startup-toggle=not-an-id'])).toEqual({
-      requested: true,
-      id: null,
-      action: 'disable',
-    });
-    expect(parsePendingStartupToggle(['electron', '--dust-startup-toggle=a1b2c3d4e5f60718'])).toEqual({
-      requested: true,
-      id: 'a1b2c3d4e5f60718',
-      action: 'disable',
-    });
-    expect(parsePendingStartupToggle(['electron', '--dust-startup-enable=a1b2c3d4e5f60718'])).toEqual({
-      requested: true,
-      id: 'a1b2c3d4e5f60718',
-      action: 'enable',
-    });
-    expect(parsePendingStartupToggle(['electron', '--dust-startup-enable=not-an-id'])).toEqual({
-      requested: true,
-      id: null,
-      action: 'enable',
-    });
+    const result = await createStartupService({ store, machineToggle }).disable(machineId, { ask: true });
+    expect(machineToggle).toHaveBeenCalledExactlyOnceWith(machineId, 'disable');
+    expect(invalidate).toHaveBeenCalled();
+    expect(result.ok && result.state.entries[0]?.state).toBe('disabled');
   });
 
-  it('performs a known, enabled, unprotected toggle', async () => {
-    const { host, disable } = hostWith([enabledEntry]);
-
-    const notice = await applyPendingStartupToggle(host, enabledEntry.id);
-
-    expect(disable).toHaveBeenCalledWith(enabledEntry.id);
-    expect(notice).toEqual({ entryId: enabledEntry.id, name: 'Discord', to: 'disabled' });
+  it('stay as they are when the user answers No', async () => {
+    const { registry, store } = machineStore();
+    const machineToggle = async () => ({ ok: false as const, reason: 'declined' as const });
+    const result = await createStartupService({ store, machineToggle }).disable(machineId, { ask: true });
+    expect(result).toMatchObject({ ok: false, reason: 'declined' });
+    expect(registry.run['hklm-run']).toHaveLength(1);
   });
 
-  it('enables a Windows-disabled entry and keeps the windows kind on the notice', async () => {
-    const { host, enable } = hostWith([windowsDisabledEntry]);
+  it('are not believed to be changed when the list says otherwise', async () => {
+    const { store } = machineStore();
+    const machineToggle = async () => ({ ok: true as const });
+    const result = await createStartupService({ store, machineToggle }).disable(machineId, { ask: true });
+    expect(result).toMatchObject({ ok: false, reason: 'failed' });
+  });
 
-    const notice = await applyPendingStartupToggle(host, windowsDisabledEntry.id, 'enable');
-
-    expect(enable).toHaveBeenCalledWith(windowsDisabledEntry.id);
-    expect(notice).toEqual({
-      entryId: windowsDisabledEntry.id,
-      name: 'OneDrive',
-      to: 'enabled',
-      disabledKind: 'windows',
+  it('never lead to a prompt that nobody asked for', async () => {
+    const { registry, store } = machineStore();
+    const machineToggle = vi.fn();
+    const service = createStartupService({ store, machineToggle });
+    // An uninstall turns off startup entries on its own.
+    await service.disable(machineId);
+    await service.disable('ffffffffffffffff', { ask: true });
+    registry.run['hkcu-run'] = [{ name: 'Mine', command: 'C:\\mine.exe' }];
+    registry.run['hklm-run'] = [{ name: 'SecurityHealth', command: 'C:\\x.exe' }];
+    await service.disable(entryId('hkcu-run', 'Mine'), { ask: true });
+    expect(await service.disable(entryId('hklm-run', 'SecurityHealth'), { ask: true })).toMatchObject({
+      reason: 'protected',
     });
-  });
-
-  it('refuses silently for unknown, protected, windows-disabled, or already-disabled ids', async () => {
-    const protectedEntry = { ...enabledEntry, protected: true };
-    const windowsEntry = { ...enabledEntry, disabledKind: 'windows' as const };
-    const alreadyDisabled = { ...enabledEntry, state: 'disabled' as const };
-    const cases: Array<{ entry: StartupEntry; id: string }> = [
-      { entry: enabledEntry, id: 'ffffffffffffffff' },
-      { entry: protectedEntry, id: protectedEntry.id },
-      { entry: windowsEntry, id: windowsEntry.id },
-      { entry: alreadyDisabled, id: alreadyDisabled.id },
-    ];
-
-    for (const testCase of cases) {
-      const { host, disable } = hostWith([testCase.entry]);
-      const notice = await applyPendingStartupToggle(host, testCase.id);
-      expect(notice).toBeNull();
-      expect(disable).not.toHaveBeenCalled();
-    }
-  });
-
-  it('refuses silently to enable protected, enabled, or unknown ids', async () => {
-    const protectedEntry = { ...windowsDisabledEntry, protected: true };
-    const cases: Array<{ entry: StartupEntry; id: string }> = [
-      { entry: enabledEntry, id: enabledEntry.id },
-      { entry: protectedEntry, id: protectedEntry.id },
-      { entry: windowsDisabledEntry, id: 'ffffffffffffffff' },
-    ];
-
-    for (const testCase of cases) {
-      const { host, enable } = hostWith([testCase.entry]);
-      const notice = await applyPendingStartupToggle(host, testCase.id, 'enable');
-      expect(notice).toBeNull();
-      expect(enable).not.toHaveBeenCalled();
-    }
+    expect(machineToggle).not.toHaveBeenCalled();
   });
 });
