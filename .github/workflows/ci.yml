@@ -38,3 +38,24 @@ jobs:
         env:
           DUST_REAL_DISK_CLEANUP: '1'
       - run: npm run build:app
+
+  # Drives of every kind, each with the same known files on it, scanned in every way Dust can.
+  # It attaches virtual drives, so it only runs on these throwaway machines.
+  drives:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the native scanner
+        run: npm run build:native -w core -- --required
+      - name: Scan every kind of drive
+        working-directory: core
+        run: npx tsx scripts/volume-matrix.ts --volumes
