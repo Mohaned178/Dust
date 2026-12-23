@@ -1,42 +1,32 @@
-import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { open, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readDeletedRecord } from '../../inspect/formats';
+import type { DeletedFacts } from '../../inspect/formats';
+import { systemDriveRoot } from '../../system/drive-type';
+import { currentUserSid } from '../../system/process-rights';
 import type { Rule, RuleContext, RuleMatch } from '../types';
 
 export interface RecycleBinInfo {
+  /** Deleted items, as the Recycle Bin itself shows them: a deleted folder is one. */
   fileCount: number;
+  /** The sizes the records give for those items: file sizes, not the space they take on the disk. */
   bytes: number;
   oldestMs: number | null;
   newestMs: number | null;
   volume: string | null;
+  /** The bin could not be checked; it is not known to be empty. */
   error?: string;
 }
 
-const ENUMERATE_SCRIPT = [
-  '$ErrorActionPreference = "SilentlyContinue"',
-  "$binRoot = Join-Path $env:SystemDrive '$Recycle.Bin'",
-  '$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
-  '$userFolders = @(Get-ChildItem -LiteralPath $binRoot -Force -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name.EndsWith($sid) })',
-  '$items = $userFolders | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Force -Recurse -File -ErrorAction SilentlyContinue }',
-  '$bytes = ($items | Measure-Object -Property Length -Sum).Sum',
-  '$count = @($items).Count',
-  '$oldest = ($items | Sort-Object LastWriteTime | Select-Object -First 1).LastWriteTime',
-  '$newest = ($items | Sort-Object LastWriteTime | Select-Object -Last 1).LastWriteTime',
-  '$oldestMs = if ($oldest) { [long]([DateTimeOffset]$oldest).ToUnixTimeMilliseconds() } else { 0 }',
-  '$newestMs = if ($newest) { [long]([DateTimeOffset]$newest).ToUnixTimeMilliseconds() } else { 0 }',
-  'ConvertTo-Json -Compress -InputObject @{ count = $count; bytes = [long]$bytes; oldestMs = $oldestMs; newestMs = $newestMs; volume = $env:SystemDrive }',
-].join('\n');
-
-function resolvePowerShell(): string {
-  const candidate = join(
-    process.env.SystemRoot ?? 'C:\\Windows',
-    'System32',
-    'WindowsPowerShell',
-    'v1.0',
-    'powershell.exe',
-  );
-  return existsSync(candidate) ? candidate : 'powershell.exe';
+export interface RecycleBinDeps {
+  systemDrive?: () => string | null;
+  sid?: () => string | null;
 }
+
+/** Records read at the same time. */
+const PARALLEL_READS = 16;
+/** A record is its header and the old path; the part used here is in the first bytes. */
+const RECORD_BYTES = 1200;
 
 function codeOf(error: unknown): string {
   if (typeof error === 'object' && error !== null && 'code' in error) {
@@ -46,53 +36,78 @@ function codeOf(error: unknown): string {
   return 'UNKNOWN';
 }
 
-export function defaultRecycleBinEnumeration(): Promise<RecycleBinInfo> {
-  if (process.platform !== 'win32') {
-    return Promise.resolve({ fileCount: 0, bytes: 0, oldestMs: null, newestMs: null, volume: null });
+async function readRecord(path: string): Promise<DeletedFacts | null> {
+  try {
+    const file = await open(path, 'r');
+    try {
+      const data = Buffer.alloc(RECORD_BYTES);
+      const { bytesRead } = await file.read(data, 0, data.length, 0);
+      return readDeletedRecord(data.subarray(0, bytesRead));
+    } finally {
+      await file.close();
+    }
+  } catch {
+    return null;
   }
-  return new Promise((resolve) => {
-    execFile(
-      resolvePowerShell(),
-      ['-NoProfile', '-NonInteractive', '-Command', ENUMERATE_SCRIPT],
-      { encoding: 'utf8', timeout: 30_000, windowsHide: true },
-      (error, stdout) => {
-        if (error) {
-          resolve({ fileCount: 0, bytes: 0, oldestMs: null, newestMs: null, volume: null, error: codeOf(error) });
-          return;
-        }
-        try {
-          const parsed = JSON.parse(stdout) as {
-            count?: number;
-            bytes?: number;
-            oldestMs?: number;
-            newestMs?: number;
-            volume?: string;
-          };
-          resolve({
-            fileCount: parsed.count ?? 0,
-            bytes: parsed.bytes ?? 0,
-            oldestMs: parsed.oldestMs ? parsed.oldestMs : null,
-            newestMs: parsed.newestMs ? parsed.newestMs : null,
-            volume: parsed.volume ?? null,
-          });
-        } catch {
-          resolve({ fileCount: 0, bytes: 0, oldestMs: null, newestMs: null, volume: null, error: 'UNKNOWN' });
-        }
-      },
-    );
-  });
+}
+
+/** What emptying the current user's Recycle Bin on the system drive would remove. Reads only; never throws. */
+export async function defaultRecycleBinEnumeration(deps: RecycleBinDeps = {}): Promise<RecycleBinInfo> {
+  const empty: RecycleBinInfo = { fileCount: 0, bytes: 0, oldestMs: null, newestMs: null, volume: null };
+  if (process.platform !== 'win32') return empty;
+  const root = (deps.systemDrive ?? systemDriveRoot)();
+  if (root === null) return { ...empty, error: 'NO-SYSTEM-DRIVE' };
+  const volume = root.replace(/\\$/, '');
+  const sid = (deps.sid ?? currentUserSid)();
+  if (sid === null) return { ...empty, volume, error: 'NO-USER-SID' };
+
+  const folder = join(`${volume}\\`, '$Recycle.Bin', sid);
+  let names: string[];
+  try {
+    names = await readdir(folder);
+  } catch (error) {
+    // Windows makes the folder when the user first deletes something.
+    if (codeOf(error) === 'ENOENT') return { ...empty, volume };
+    return { ...empty, volume, error: codeOf(error) };
+  }
+
+  // "$Iabc" is the record of a deleted item and "$Rabc" its content. A record left without content is not an item.
+  const present = new Set(names.map((name) => name.toLowerCase()));
+  const records = names.filter((name) => /^\$I/i.test(name) && present.has(`$r${name.slice(2).toLowerCase()}`));
+
+  const info: RecycleBinInfo = { ...empty, volume };
+  let next = 0;
+  const readNext = async (): Promise<void> => {
+    while (next < records.length) {
+      const record = await readRecord(join(folder, records[next++]!));
+      if (record === null) continue;
+      info.fileCount += 1;
+      info.bytes += record.bytes;
+      const at = record.deletedMs;
+      if (at === null) continue;
+      info.oldestMs = info.oldestMs === null ? at : Math.min(info.oldestMs, at);
+      info.newestMs = info.newestMs === null ? at : Math.max(info.newestMs, at);
+    }
+  };
+  await Promise.all(Array.from({ length: PARALLEL_READS }, readNext));
+
+  if (records.length > 0 && info.fileCount === 0) info.error = 'UNREADABLE-RECORDS';
+  return info;
 }
 
 export function recycleBinRule(options: { enumerate?: () => RecycleBinInfo | Promise<RecycleBinInfo> } = {}): Rule {
-  const enumerate = options.enumerate ?? defaultRecycleBinEnumeration;
+  const enumerate = options.enumerate ?? (() => defaultRecycleBinEnumeration());
   return {
     id: 'recycle-bin',
     category: 'recycle-bin',
     title: 'Recycle Bin',
     action: { kind: 'empty-recycle-bin' },
-    async match(_ctx: RuleContext): Promise<RuleMatch[]> {
+    async match(ctx: RuleContext): Promise<RuleMatch[]> {
       const info = await enumerate();
-      if (info.fileCount === 0 || !info.volume) return [];
+      if (info.fileCount === 0 || !info.volume) {
+        if (info.error !== undefined) ctx.unchecked?.('recycle-bin');
+        return [];
+      }
       const oldest = info.oldestMs ? new Date(info.oldestMs).toISOString().slice(0, 10) : 'unknown';
       const newest = info.newestMs ? new Date(info.newestMs).toISOString().slice(0, 10) : 'unknown';
       return [

@@ -211,7 +211,13 @@ describe('listVolumesAsync disk cache', () => {
         .map((volume) => ({ ...volume, mediaType: volume.root === system ? ('hdd' as const) : ('ssd' as const) }));
       writePersistentCache(path, persisted, () => 1000);
 
-      const volumes = await listVolumesAsync({ cacheFile: path, diskTtlMs: 60_000, now: () => 2000 });
+      // The disks are made silent, so only the persisted answers are left.
+      const volumes = await listVolumesAsync({
+        cacheFile: path,
+        diskTtlMs: 60_000,
+        now: () => 2000,
+        seekPenalty: () => 'unknown',
+      });
 
       const systemVolume = volumes.find((volume) => volume.root === system);
       expect(systemVolume).toBeDefined();
@@ -235,7 +241,12 @@ describe('listVolumesAsync disk cache', () => {
       writePersistentCache(path, [{ root: system!, label: null, driveType: 'fixed', mediaType: 'hdd' }], () => 1000);
 
       resetVolumeCache();
-      const volumes = await listVolumesAsync({ cacheFile: path, diskTtlMs: 1000, now: () => 1_000_000 });
+      const volumes = await listVolumesAsync({
+        cacheFile: path,
+        diskTtlMs: 1000,
+        now: () => 1_000_000,
+        seekPenalty: () => 'unknown',
+      });
 
       expect(volumes.find((volume) => volume.root === system)?.mediaType).toBe('unknown');
     },

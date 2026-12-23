@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import { isAbsolute, normalize, parse } from 'node:path';
 import koffi from 'koffi';
+import { machineFolders } from './machine-folders';
 
 // Documents, Desktop and the other personal folders can be moved to another folder or drive. Windows knows where they
 // really are; the defaults under the user profile are only a guess. This module never throws: when Windows cannot be
@@ -21,6 +22,11 @@ const ONEDRIVE_VARIABLES = ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial'
 
 /** Return the path without checking that it exists, so an unreachable network folder cannot cause a wait. */
 const KF_FLAG_DONT_VERIFY = 0x4000;
+/** The usual place of a folder, without asking where it was moved to. */
+const KF_FLAG_DEFAULT_PATH = 0x400;
+
+/** Starts with a drive or a network share. Only the start is checked: "%" is allowed in a folder's name. */
+const FULL_PATH = /^(?:[A-Za-z]:\\|\\\\)/;
 
 /** Folders can be moved while Dust is open, so the answer is asked again after a minute. */
 const CACHE_TTL_MS = 60_000;
@@ -59,12 +65,12 @@ function guidBytes(id: string): Buffer {
   return bytes;
 }
 
-function askWindows(id: string): string | null {
+function readFolder(id: string, flags: number): string | null {
   const api = loadApi();
   if (api === null) return null;
   const out: unknown[] = [null];
   try {
-    const result = api.get(guidBytes(id), KF_FLAG_DONT_VERIFY, null, out);
+    const result = api.get(guidBytes(id), flags, null, out);
     if (result !== 0 || out[0] === null) return null;
     return koffi.decode(out[0], 'char16_t', -1) as string;
   } catch {
@@ -79,6 +85,15 @@ function askWindows(id: string): string | null {
       }
     }
   }
+}
+
+// Windows builds some of these from the environment. With USERPROFILE set but empty it answers "\AppData\Local"; asked
+// for the usual place it still gives the full path. A refused question is not asked a second way.
+function askWindows(id: string): string | null {
+  const path = readFolder(id, KF_FLAG_DONT_VERIFY);
+  if (path === null || FULL_PATH.test(path)) return path;
+  const usual = readFolder(id, KF_FLAG_DONT_VERIFY | KF_FLAG_DEFAULT_PATH);
+  return usual !== null && FULL_PATH.test(usual) ? usual : null;
 }
 
 export interface KnownFolderDeps {
@@ -141,3 +156,44 @@ export function personalFolders(): readonly string[] {
   cached = { at: now, folders: readPersonalFolders() };
   return cached.folders;
 }
+
+/** Places of the user and the PC that are otherwise read from environment variables. */
+export type WindowsPlace = 'localAppData' | 'appData' | 'userProfile' | 'windowsDir' | 'programData';
+
+const USER_PLACE_IDS = {
+  localAppData: 'F1B32785-6FBA-4FCF-9D55-7B8E7F157091',
+  appData: '3EB685DB-65F9-4CF6-A03A-E3EF65729F3D',
+  userProfile: '5E6C858F-0E22-4760-9AFE-EA3317B67173',
+} as const;
+
+const WINDOWS_ID = 'F38BF404-1D43-42F2-9305-67DE0B28FC23';
+
+export interface PlaceDeps {
+  lookup?: (id: string) => string | null;
+  machine?: typeof machineFolders;
+}
+
+/** Asks Windows for each place once: these do not move while Dust runs, and a refusal would only be repeated. */
+export function createPlaceLookup(deps: PlaceDeps = {}): (place: WindowsPlace) => string | null {
+  const lookup = deps.lookup ?? askWindows;
+  const machine = deps.machine ?? machineFolders;
+  const answers = new Map<WindowsPlace, string | null>();
+  return (place) => {
+    let answer = answers.get(place);
+    if (answer === undefined) {
+      try {
+        if (place === 'programData') answer = machine()?.programData ?? null;
+        // machineFolders() gives nothing at all when one of its folders is missing, so Windows is asked directly then.
+        else if (place === 'windowsDir') answer = machine()?.windowsDir ?? lookup(WINDOWS_ID);
+        else answer = lookup(USER_PLACE_IDS[place]);
+      } catch {
+        answer = null;
+      }
+      answers.set(place, answer);
+    }
+    return answer;
+  };
+}
+
+/** Null when Windows cannot be asked. */
+export const windowsPlace = createPlaceLookup();

@@ -50,4 +50,16 @@ describe('recycleBinRule', () => {
     });
     expect(await rule.match(ctx())).toEqual([]);
   });
+
+  it.each([
+    ['says it could not look when the check failed', 'EACCES', ['recycle-bin']],
+    ['says nothing for a bin that is just empty', undefined, []],
+  ])('%s', async (_name, error, expected) => {
+    const unchecked: string[] = [];
+    const rule = recycleBinRule({
+      enumerate: () => ({ fileCount: 0, bytes: 0, oldestMs: null, newestMs: null, volume: 'C:', error }),
+    });
+    await rule.match({ ...ctx(), unchecked: (id) => unchecked.push(id) });
+    expect(unchecked).toEqual(expected);
+  });
 });

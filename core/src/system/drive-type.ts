@@ -96,11 +96,15 @@ export interface ListVolumesOptions {
   now?: () => number;
   /** Wait for the SSD/HDD lookup when a fixed volume has none yet. */
   awaitMediaTypes?: boolean;
+  /** Asks the disk itself; tests replace it. */
+  seekPenalty?: (root: string) => MediaType;
 }
 
 let volumeCache: { at: number; volumes: VolumeInfo[] } | null = null;
 let volumeDiskCacheFile: string | null = null;
 let mediaTypes: Map<string, MediaType> | null = null;
+/** What the disks said themselves. It wins over PowerShell and over the persisted file, which can be stale. */
+let nativeMedia = new Map<string, MediaType>();
 let mediaInFlight: Promise<void> | null = null;
 let mediaFailedAt: number | null = null;
 let volumeGeneration = 0;
@@ -108,6 +112,7 @@ let volumeGeneration = 0;
 export function resetVolumeCache(): void {
   volumeCache = null;
   mediaTypes = null;
+  nativeMedia = new Map();
   mediaFailedAt = null;
   mediaInFlight = null;
   volumeGeneration += 1;
@@ -210,6 +215,110 @@ function listNativeVolumes(): Array<Omit<VolumeInfo, 'mediaType'>> | null {
   }
 }
 
+// Asking a disk whether it has a seek penalty needs no rights and takes no PowerShell.
+const FILE_SHARE_ALL = 7;
+const OPEN_EXISTING = 3;
+const INVALID_HANDLE = -1;
+const IOCTL_STORAGE_QUERY_PROPERTY = 0x002d1400;
+const SEEK_PENALTY_PROPERTY = 7;
+/** STORAGE_PROPERTY_QUERY: the property, the query type (0, the value itself) and one unused byte with padding. */
+const PROPERTY_QUERY_BYTES = 12;
+/** DEVICE_SEEK_PENALTY_DESCRIPTOR: version, size and the answer, which is the ninth byte. */
+const SEEK_PENALTY_BYTES = 12;
+
+export interface DiskApi {
+  open: (
+    path: string,
+    access: number,
+    share: number,
+    security: null,
+    disposition: number,
+    flags: number,
+    template: number,
+  ) => number | bigint;
+  control: (
+    handle: number | bigint,
+    code: number,
+    input: Buffer,
+    inputLength: number,
+    output: Buffer,
+    outputLength: number,
+    returned: number[],
+    overlapped: null,
+  ) => boolean;
+  close: (handle: number | bigint) => boolean;
+}
+
+let cachedDiskApi: DiskApi | null = null;
+
+function loadDiskApi(): DiskApi | null {
+  if (process.platform !== 'win32') return null;
+  if (cachedDiskApi) return cachedDiskApi;
+  try {
+    const kernel32 = koffi.load('kernel32.dll');
+    cachedDiskApi = {
+      open: kernel32.func(
+        'intptr_t __stdcall CreateFileW(const char16_t *lpFileName, uint32 dwDesiredAccess, uint32 dwShareMode, void *lpSecurityAttributes, uint32 dwCreationDisposition, uint32 dwFlagsAndAttributes, intptr_t hTemplateFile)',
+      ) as DiskApi['open'],
+      control: kernel32.func(
+        'bool __stdcall DeviceIoControl(intptr_t hDevice, uint32 dwIoControlCode, const void *lpInBuffer, uint32 nInBufferSize, _Out_ void *lpOutBuffer, uint32 nOutBufferSize, _Out_ uint32 *lpBytesReturned, void *lpOverlapped)',
+      ) as DiskApi['control'],
+      close: kernel32.func('bool __stdcall CloseHandle(intptr_t hObject)') as DiskApi['close'],
+    };
+  } catch {
+    return null;
+  }
+  return cachedDiskApi;
+}
+
+/** SSD or hard disk as the volume reports it; 'unknown' when it does not say, as for a volume across several disks. */
+export function querySeekPenalty(root: string, api: DiskApi | null = loadDiskApi()): MediaType {
+  const letter = /^([A-Za-z]):\\?$/.exec(root)?.[1];
+  if (api === null || letter === undefined) return 'unknown';
+  try {
+    // No access rights at all: enough to ask about the device, and allowed for every user.
+    const handle = api.open(`\\\\.\\${letter}:`, 0, FILE_SHARE_ALL, null, OPEN_EXISTING, 0, 0);
+    if (Number(handle) === INVALID_HANDLE) return 'unknown';
+    try {
+      const query = Buffer.alloc(PROPERTY_QUERY_BYTES);
+      query.writeUInt32LE(SEEK_PENALTY_PROPERTY, 0);
+      const answer = Buffer.alloc(SEEK_PENALTY_BYTES);
+      const returned = [0];
+      const ok = api.control(
+        handle,
+        IOCTL_STORAGE_QUERY_PROPERTY,
+        query,
+        query.length,
+        answer,
+        answer.length,
+        returned,
+        null,
+      );
+      if (!ok || returned[0]! < 9) return 'unknown';
+      return answer[8] === 0 ? 'ssd' : 'hdd';
+    } finally {
+      api.close(handle);
+    }
+  } catch {
+    return 'unknown';
+  }
+}
+
+function askDisks(volumes: ReadonlyArray<Omit<VolumeInfo, 'mediaType'>>, ask = querySeekPenalty): void {
+  const next = new Map<string, MediaType>();
+  for (const volume of volumes) {
+    if (volume.driveType !== 'fixed') continue;
+    const answer = ask(volume.root);
+    if (answer !== 'unknown') next.set(volume.root, answer);
+  }
+  nativeMedia = next;
+}
+
+function withNativeAnswer(volume: VolumeInfo): VolumeInfo {
+  const answer = nativeMedia.get(volume.root);
+  return answer === undefined ? volume : { ...volume, mediaType: answer };
+}
+
 async function queryVolumesPowerShell(): Promise<VolumeInfo[]> {
   const { stdout } = await promisify(execFile)(
     'powershell.exe',
@@ -220,11 +329,11 @@ async function queryVolumesPowerShell(): Promise<VolumeInfo[]> {
 }
 
 function withMediaType(volume: Omit<VolumeInfo, 'mediaType'>): VolumeInfo {
-  return { ...volume, mediaType: mediaTypes?.get(volume.root) ?? 'unknown' };
+  return { ...volume, mediaType: nativeMedia.get(volume.root) ?? mediaTypes?.get(volume.root) ?? 'unknown' };
 }
 
 function isMediaKnown(volume: VolumeInfo): boolean {
-  return volume.driveType !== 'fixed' || (mediaTypes?.has(volume.root) ?? false);
+  return volume.driveType !== 'fixed' || nativeMedia.has(volume.root) || (mediaTypes?.has(volume.root) ?? false);
 }
 
 function rememberMediaTypes(volumes: readonly VolumeInfo[]): void {
@@ -241,6 +350,16 @@ function loadPersistedMediaTypes(options: ListVolumesOptions, now: () => number)
   }
 }
 
+/** Keeps PowerShell's answers; a fixed volume it did not mention stays 'unknown' and is not asked about again. */
+function rememberQueriedMediaTypes(listed: readonly VolumeInfo[], answered: readonly VolumeInfo[]): void {
+  const next = new Map<string, MediaType>();
+  for (const volume of listed) {
+    if (volume.driveType === 'fixed') next.set(volume.root, 'unknown');
+  }
+  for (const volume of answered) next.set(volume.root, volume.mediaType);
+  mediaTypes = next;
+}
+
 function startMediaQuery(now: () => number): Promise<void> {
   if (mediaInFlight !== null) return mediaInFlight;
   if (mediaFailedAt !== null && now() - mediaFailedAt < VOLUME_CACHE_TTL_MS) return Promise.resolve();
@@ -248,17 +367,12 @@ function startMediaQuery(now: () => number): Promise<void> {
   const pending: Promise<void> = queryVolumesPowerShell()
     .then((volumes) => {
       if (generation !== volumeGeneration) return;
-      const next = new Map<string, MediaType>();
-      for (const volume of volumeCache?.volumes ?? []) {
-        if (volume.driveType === 'fixed') next.set(volume.root, 'unknown');
-      }
-      for (const volume of volumes) next.set(volume.root, volume.mediaType);
-      mediaTypes = next;
+      rememberQueriedMediaTypes(volumeCache?.volumes ?? [], volumes);
       if (volumeCache !== null) {
         volumeCache = { at: volumeCache.at, volumes: volumeCache.volumes.map(withMediaType) };
       }
       if (volumeDiskCacheFile !== null && volumes.length > 0) {
-        writePersistentCache(volumeDiskCacheFile, volumes, now);
+        writePersistentCache(volumeDiskCacheFile, volumes.map(withNativeAnswer), now);
       }
     })
     .catch(() => {
@@ -271,23 +385,44 @@ function startMediaQuery(now: () => number): Promise<void> {
   return pending;
 }
 
-export function listVolumes(): VolumeInfo[] {
+function queryVolumesPowerShellSync(): VolumeInfo[] {
+  const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', LIST_VOLUMES_SCRIPT], {
+    encoding: 'utf8',
+    timeout: 15_000,
+    windowsHide: true,
+  });
+  return parseVolumesJson(raw);
+}
+
+export function listVolumes(options: Pick<ListVolumesOptions, 'seekPenalty'> = {}): VolumeInfo[] {
   if (process.platform !== 'win32') return [];
   const now = Date.now();
   if (volumeCache !== null && now - volumeCache.at < VOLUME_CACHE_TTL_MS) {
     return volumeCache.volumes.map((volume) => ({ ...volume }));
   }
-  try {
-    const raw = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', LIST_VOLUMES_SCRIPT], {
-      encoding: 'utf8',
-      timeout: 15_000,
-    });
-    const volumes = parseVolumesJson(raw);
-    volumeCache = { at: now, volumes };
-    return volumes.map((volume) => ({ ...volume }));
-  } catch {
-    return [];
+  const native = listNativeVolumes();
+  if (native === null) {
+    try {
+      const volumes = queryVolumesPowerShellSync();
+      volumeCache = { at: now, volumes };
+      return volumes.map((volume) => ({ ...volume }));
+    } catch {
+      return [];
+    }
   }
+  askDisks(native, options.seekPenalty);
+  let volumes = native.map(withMediaType);
+  const recentlyFailed = mediaFailedAt !== null && now - mediaFailedAt < VOLUME_CACHE_TTL_MS;
+  if (!volumes.every(isMediaKnown) && !recentlyFailed) {
+    try {
+      rememberQueriedMediaTypes(volumes, queryVolumesPowerShellSync());
+      volumes = native.map(withMediaType);
+    } catch {
+      mediaFailedAt = now;
+    }
+  }
+  volumeCache = { at: now, volumes };
+  return volumes.map((volume) => ({ ...volume }));
 }
 
 async function listVolumesViaPowerShell(options: ListVolumesOptions, now: () => number): Promise<VolumeInfo[]> {
@@ -327,6 +462,7 @@ export async function listVolumesAsync(options: ListVolumesOptions = {}): Promis
   if (native === null) return listVolumesViaPowerShell(options, now);
 
   loadPersistedMediaTypes(options, now);
+  askDisks(native, options.seekPenalty);
   const volumes = native.map(withMediaType);
   volumeCache = { at: now(), volumes };
   if (!volumes.every(isMediaKnown)) {
