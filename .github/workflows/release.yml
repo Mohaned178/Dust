@@ -8,7 +8,33 @@ permissions:
   contents: write
 
 jobs:
+  # The ARM64 folder scanner is built and checked on an ARM64 machine. Both installers are packed in one job
+  # below, so there is one latest.yml that lists both.
+  scanner-arm64:
+    runs-on: windows-11-arm
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          architecture: arm64
+      # bash in the two steps with flags of our own: PowerShell can drop the "--" before them.
+      - name: Build the native scanner
+        shell: bash
+        run: npm run build:native -w core -- --required --arch arm64
+      - name: Check the native scanner
+        working-directory: core/native/scanner
+        run: cargo test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scanner-arm64
+          path: core/native/bin/win32-arm64/dust-scan.exe
+          if-no-files-found: error
+
   release:
+    needs: scanner-arm64
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -31,10 +57,19 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm test
+      - uses: actions/download-artifact@v4
+        with:
+          name: scanner-arm64
+          path: core/native/bin/win32-arm64
+      - name: Fetch the ARM64 part of koffi
+        run: node app/scripts/fetch-koffi.mjs arm64
       - name: Build installer
-        run: npm run dist -w app -- --publish never
+        shell: bash
+        run: npm run dist -w app -- --x64 --arm64 --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Check both packages
+        run: node app/scripts/check-packages.mjs
       - name: Write checksums
         shell: pwsh
         run: |
@@ -65,9 +100,9 @@ jobs:
 
           ## Install
 
-          Download ``Dust-Setup-$version.exe`` and run it. The installer is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Choose More info, then Run anyway.
+          Download ``Dust-Setup-$version-x64.exe`` for a PC with an Intel or AMD processor, or ``Dust-Setup-$version-arm64.exe`` for Windows 11 on ARM, and run it. The installer is not code-signed, so Windows SmartScreen may show "Windows protected your PC". Choose More info, then Run anyway.
 
-          To verify the download, compare its SHA-256 hash with the matching line in ``sha256sums.txt``: ``Get-FileHash Dust-Setup-$version.exe -Algorithm SHA256``.
+          To verify the download, compare its SHA-256 hash with the matching line in ``sha256sums.txt``: ``Get-FileHash Dust-Setup-$version-x64.exe -Algorithm SHA256``.
           "@
           Set-Content -Path release-notes.md -Value ($body + "`n" + $install) -Encoding utf8
       - name: Create draft release
@@ -75,7 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $installer = (Get-ChildItem app/release/Dust-Setup-*.exe).FullName
-          $assets = @($installer, 'app/release/latest.yml', 'app/release/sha256sums.txt')
+          $assets = @((Get-ChildItem app/release/Dust-Setup-*.exe).FullName)
+          $assets += 'app/release/latest.yml', 'app/release/sha256sums.txt'
           $assets += (Get-ChildItem app/release/*.blockmap).FullName
           gh release create "$env:GITHUB_REF_NAME" --draft --notes-file release-notes.md --title "Dust $env:GITHUB_REF_NAME" @assets

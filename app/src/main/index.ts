@@ -325,7 +325,7 @@ function startDust(): void {
         dataDir: userDataDir,
         nativeScannerPath: app.isPackaged
           ? join(process.resourcesPath, 'native', 'dust-scan.exe')
-          : join(app.getAppPath(), '..', 'core', 'native', 'bin', 'win32-x64', 'dust-scan.exe'),
+          : join(app.getAppPath(), '..', 'core', 'native', 'bin', `win32-${process.arch}`, 'dust-scan.exe'),
         volumesCacheFile: join(userDataDir, 'volumes-cache.json'),
         installedAppsCacheFile: join(userDataDir, 'installed-apps-cache.json'),
         systemHardwareCacheFile: join(userDataDir, 'system-hardware-cache.json'),

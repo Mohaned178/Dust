@@ -12,6 +12,8 @@ files:
   - dist/**
   - '!dist/**/*.map'
   - package.json
+  # Koffi has one package of machine code for each processor. A package takes only its own.
+  - '!**/node_modules/@koromix/koffi-win32-!(${arch}){,/**/*}'
 
 # Chromium's own language files. Dust's text does not come from these.
 electronLanguages:
@@ -20,7 +22,7 @@ electronLanguages:
 
 # The Rust folder scanner (npm run build:native -w core). Without it Dust uses its TypeScript scanner.
 extraResources:
-  - from: ../core/native/bin/win32-x64/dust-scan.exe
+  - from: ../core/native/bin/win32-${arch}/dust-scan.exe
     to: native/dust-scan.exe
 
 # Dust.exe can be started with administrator rights, so it must not double as a general Node program: no
@@ -45,10 +47,10 @@ publish:
   repo: Dust
 
 win:
+  # x64 and ARM64. No arch list here: it would override the command line. Without flags the processor of this PC
+  # is built (npm run dist); a release passes --x64 --arm64.
   target:
     - target: nsis
-      arch:
-        - x64
   icon: resources/icon.ico
   # Signing is intentionally unset for 1.0.0. When a certificate exists, add:
   #   certificateFile: <path or env>
@@ -64,4 +66,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Dust
   uninstallDisplayName: Dust
-  artifactName: ${productName}-Setup-${version}.${ext}
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+  # One installer per processor. The default would add a third one holding both.
+  buildUniversalInstaller: false
+  include: scripts/installer.nsh

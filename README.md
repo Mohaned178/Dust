@@ -83,9 +83,9 @@ About (version, license), a privacy statement, administrator access, and updates
 
 ## Install
 
-**System requirements:** Windows 10 or 11, 64-bit (x64).
+**System requirements:** Windows 10 or 11, 64-bit, on an Intel or AMD (x64) or ARM64 processor.
 
-1. Download `Dust-Setup-<version>.exe` from [Releases](https://github.com/Mohaned178/Dust/releases/latest).
+1. From [Releases](https://github.com/Mohaned178/Dust/releases/latest), download `Dust-Setup-<version>-x64.exe` for an Intel or AMD processor, or `Dust-Setup-<version>-arm64.exe` for an ARM64 one. **Settings > System > About** shows which you have, under **System type**.
 2. Run it. The installer is per-user, asks where to install, and creates Start Menu and desktop shortcuts.
 
 > [!IMPORTANT]
@@ -94,7 +94,7 @@ About (version, license), a privacy statement, administrator access, and updates
 To verify the download, compare its SHA-256 hash with the matching line in `sha256sums.txt` from the same release:
 
 ```powershell
-Get-FileHash .\Dust-Setup-<version>.exe -Algorithm SHA256
+Get-FileHash .\Dust-Setup-<version>-x64.exe -Algorithm SHA256
 ```
 
 Installed builds check GitHub Releases for updates and say when one is ready.
@@ -218,10 +218,10 @@ Releases are tag-driven and produce a draft GitHub Release:
 
 1. Bump `version` in `app/package.json` and move the `CHANGELOG.md` entries under a new `## [x.y.z]` heading; merge to `master`.
 2. Tag and push: `git tag v2.0.0 && git push origin v2.0.0`.
-3. The **Release** workflow (`.github/workflows/release.yml`) first checks that the tag matches the `app/package.json` version. It then runs typecheck, lint and tests, builds the NSIS installer, writes `sha256sums.txt`, and opens a draft release. The notes are the matching `CHANGELOG.md` section plus an install note. The installer, `latest.yml`, the blockmap and `sha256sums.txt` are attached.
-4. Check the draft, then publish it. `Dust-Setup-<version>.exe` is the asset users download, and installed apps read `latest.yml` from the published release.
+3. The **Release** workflow (`.github/workflows/release.yml`) first checks that the tag matches the `app/package.json` version. It then runs typecheck, lint and tests, builds the x64 and ARM64 NSIS installers (the ARM64 folder scanner comes from a job on an ARM64 machine), writes `sha256sums.txt`, and opens a draft release. The notes are the matching `CHANGELOG.md` section plus an install note. Both installers, `latest.yml`, the blockmaps and `sha256sums.txt` are attached.
+4. Check the draft, then publish it. `Dust-Setup-<version>-x64.exe` and `Dust-Setup-<version>-arm64.exe` are the assets users download, and installed apps read `latest.yml` from the published release.
 
-`npm run dist:app` reproduces the installer locally. Signing is unset: electron-builder's `win.certificateFile`/`certificatePassword` (or Azure Trusted Signing) are documented as a stub in `app/electron-builder.yml`.
+`npm run dist:app` builds the installer for this PC's processor locally. Signing is unset: electron-builder's `win.certificateFile`/`certificatePassword` (or Azure Trusted Signing) are documented as a stub in `app/electron-builder.yml`.
 
 ### New interface smoke checklist
 

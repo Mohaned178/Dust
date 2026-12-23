@@ -9,6 +9,6 @@ import { fileURLToPath } from 'node:url';
 export function sourceNativeScannerPath(): string | null {
   const here: unknown = import.meta.url;
   if (typeof here !== 'string' || !here.endsWith('/core/src/scan/native-path.ts')) return null;
-  const path = fileURLToPath(new URL('../../native/bin/win32-x64/dust-scan.exe', here));
+  const path = fileURLToPath(new URL(`../../native/bin/win32-${process.arch}/dust-scan.exe`, here));
   return existsSync(path) ? path : null;
 }
