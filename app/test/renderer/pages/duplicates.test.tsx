@@ -88,6 +88,13 @@ describe('Duplicate files: searching', () => {
     expect(screen.getByRole('button', { name: 'Search again' })).toBeInTheDocument();
   });
 
+  it('says when there was nothing to compare, as on a drive with only games', async () => {
+    const result = makeDuplicateResult({ groups: [], files: 0 });
+    await open({ getDuplicates: async () => ({ running: null, result }) });
+    expect(await screen.findByText('Nothing to compare')).toBeInTheDocument();
+    expect(screen.queryByText('No duplicates found')).not.toBeInTheDocument();
+  });
+
   it.each([
     ['busy', 'Dust is busy'],
     ['failed', 'Dust could not look for duplicates'],

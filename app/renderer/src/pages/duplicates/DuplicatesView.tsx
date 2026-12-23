@@ -62,7 +62,7 @@ function Results({ root, result }: { root: string; result: DuplicateSearchResult
   const api = useApi();
   const dialogs = useDialogs();
   const selected = useDuplicatesStore((state) => state.selected);
-  const { groups, skipped, stopped } = result;
+  const { groups, files, skipped, stopped } = result;
   const free = useMemo(() => groups.reduce((sum, group) => sum + spareBytes(group), 0), [groups]);
   const chosen = useMemo(() => tickedCopies(groups, selected), [groups, selected]);
   const onSet = useCallback((path: string, on: boolean) => useDuplicatesStore.getState().setCopy(path, on), []);
@@ -80,7 +80,14 @@ function Results({ root, result }: { root: string; result: DuplicateSearchResult
       ) : null}
       {groups.length === 0 ? (
         <Card>
-          <EmptyState title="No duplicates found" description="No two files of 10 MB or more have the same content." />
+          <EmptyState
+            title={files === 0 && !stopped ? 'Nothing to compare' : 'No duplicates found'}
+            description={
+              files === 0 && !stopped
+                ? `Dust found no personal files of 10 MB or more on ${root}. Games, programs and projects are left out, because they need their own copies.`
+                : `Dust compared your files of 10 MB or more on ${root} (${formatCount(files)}). Games, programs and projects are left out.`
+            }
+          />
         </Card>
       ) : (
         <>
