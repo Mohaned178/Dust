@@ -108,6 +108,7 @@ fn run() -> Result<(), u8> {
 
 fn main() -> ExitCode {
     win::silence_error_boxes();
+    win::show_cloud_tags();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(code) => ExitCode::from(code),

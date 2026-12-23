@@ -11,6 +11,8 @@ import { deleteContained } from './contained';
 import type { ContainedDeps } from './contained';
 import { SYSTEM_TEMP_RULE_ID, isUsableAgeLimit } from './action';
 import { deleteOldChildrenAsync } from './old-children';
+import { createManagedProbe } from './managed-live';
+import type { ManagedProbe, ReparseReader } from './managed-live';
 import { codeOf, deriveStatus, isLockedCode, isStopped, removeDirectoryAsync, removeFileAsync } from './remove';
 import type { DeleteWatch } from './remove';
 
@@ -40,6 +42,8 @@ export interface DeleteOutcome {
 export interface DeleteTreeDeps {
   readdir?: typeof readdirSync;
   lstat?: typeof lstatSync;
+  /** How Windows is asked whether another program looks after an entry. Replaced in tests. */
+  reparse?: ReparseReader;
 }
 
 export interface ItemResult extends DeleteOutcome {
@@ -125,6 +129,14 @@ export function deletePathTree(target: string, deps: DeleteTreeDeps = {}): Delet
     return outcome;
   }
 
+  const probe = createManagedProbe(deps.reparse);
+  // Before anything else: a tagged folder reads as an ordinary one.
+  if (probe.within(normalize(target))) {
+    outcome.errors.push({ path: target, code: 'MANAGED' });
+    outcome.status = 'failed';
+    return outcome;
+  }
+
   let rootStat;
   try {
     rootStat = lstat(normalize(target));
@@ -144,7 +156,7 @@ export function deletePathTree(target: string, deps: DeleteTreeDeps = {}): Delet
   }
 
   if (rootStat.isDirectory()) {
-    walkDirectory(normalize(target), outcome, { readdir, lstat });
+    walkDirectory(normalize(target), outcome, { readdir, lstat }, probe);
     try {
       rmdirSync(normalize(target));
     } catch (error) {
@@ -165,12 +177,18 @@ export function deletePathTree(target: string, deps: DeleteTreeDeps = {}): Delet
  * The same walk as deletePathTree, with the same rules (links are refused, never followed; locked files are
  * skipped), but asynchronous so a large tree never blocks the process it runs in.
  */
-export async function deletePathTreeAsync(target: string, watch?: DeleteWatch): Promise<DeleteOutcome> {
+export async function deletePathTreeAsync(
+  target: string,
+  watch?: DeleteWatch,
+  reparse?: ReparseReader,
+): Promise<DeleteOutcome> {
   const outcome: DeleteOutcome = { status: 'done', deletedBytes: 0, skippedLocked: 0, errors: [] };
   if (!isAbsolute(target)) {
     return { ...outcome, status: 'failed', errors: [{ path: target, code: 'RELATIVE-PATH' }] };
   }
   const root = normalize(target);
+  const probe = createManagedProbe(reparse);
+  if (probe.within(root)) return { ...outcome, status: 'failed', errors: [{ path: target, code: 'MANAGED' }] };
   let rootStat;
   try {
     rootStat = await lstatAsync(root);
@@ -182,7 +200,7 @@ export async function deletePathTreeAsync(target: string, watch?: DeleteWatch): 
     return { ...outcome, status: 'failed', errors: [{ path: target, code: 'ELINK' }] };
   }
   if (rootStat.isDirectory()) {
-    await walkDirectoryAsync(root, outcome, watch);
+    await walkDirectoryAsync(root, outcome, probe, watch);
     if (outcome.stopped !== true) await removeDirectoryAsync(root, outcome);
   } else {
     await removeFileAsync(root, rootStat.size, outcome, watch);
@@ -191,7 +209,17 @@ export async function deletePathTreeAsync(target: string, watch?: DeleteWatch): 
   return outcome;
 }
 
-async function walkDirectoryAsync(dir: string, outcome: DeleteOutcome, watch?: DeleteWatch): Promise<void> {
+/** A link is left where it is. What another program looks after is too, and is named as that. */
+function leftAlone(path: string, probe: ManagedProbe): DeleteError {
+  return { path, code: probe.entry(path) ? 'MANAGED' : 'ELINK' };
+}
+
+async function walkDirectoryAsync(
+  dir: string,
+  outcome: DeleteOutcome,
+  probe: ManagedProbe,
+  watch?: DeleteWatch,
+): Promise<void> {
   let dirents;
   try {
     dirents = await readdirAsync(dir, { withFileTypes: true });
@@ -199,11 +227,16 @@ async function walkDirectoryAsync(dir: string, outcome: DeleteOutcome, watch?: D
     outcome.errors.push({ path: dir, code: codeOf(error) });
     return;
   }
+  // A cloud file makes all of its folder managed, so nothing next to it goes either.
+  if (probe.holdsCloudFile(dir, dirents)) {
+    outcome.errors.push({ path: dir, code: 'MANAGED' });
+    return;
+  }
   for (const dirent of dirents) {
     if (isStopped(outcome, watch)) return;
     const abs = join(dir, dirent.name);
     if (dirent.isSymbolicLink()) {
-      outcome.errors.push({ path: abs, code: 'ELINK' });
+      outcome.errors.push(leftAlone(abs, probe));
       continue;
     }
     let stat;
@@ -215,11 +248,11 @@ async function walkDirectoryAsync(dir: string, outcome: DeleteOutcome, watch?: D
     }
     // A junction can read as a directory in the dirent; lstat is the authority.
     if (stat.isSymbolicLink()) {
-      outcome.errors.push({ path: abs, code: 'ELINK' });
+      outcome.errors.push(leftAlone(abs, probe));
       continue;
     }
     if (stat.isDirectory()) {
-      await walkDirectoryAsync(abs, outcome, watch);
+      await walkDirectoryAsync(abs, outcome, probe, watch);
       if (outcome.stopped === true) return;
       await removeDirectoryAsync(abs, outcome);
       continue;
@@ -230,7 +263,7 @@ async function walkDirectoryAsync(dir: string, outcome: DeleteOutcome, watch?: D
 
 export function executeItem(
   item: PlanItem,
-  options: { guard?: GuardOptions; runEmptyRecycleBin?: () => EmptyRecycleBinResult } = {},
+  options: { guard?: GuardOptions; runEmptyRecycleBin?: () => EmptyRecycleBinResult; reparse?: ReparseReader } = {},
 ): ItemResult {
   if (item.action.kind === 'empty-recycle-bin') {
     const guardResult = checkDeletable(item.path, {
@@ -269,11 +302,11 @@ export function executeItem(
     };
   }
 
-  const denied = guardDenial(item, options.guard);
+  const denied = guardDenial(item, options.guard, options.reparse);
   if (denied) return denied;
 
   if (item.action.keepNewerThanMs !== undefined) return refusal(item, 'AGE-LIMIT-NEEDS-ASYNC');
-  const outcome = deletePathTree(item.path);
+  const outcome = deletePathTree(item.path, { reparse: options.reparse });
   return { ...outcome, ...baseResult(item), action: 'delete-path' };
 }
 
@@ -289,11 +322,12 @@ export async function executeItemAsync(
     now?: () => number;
     contained?: boolean | ContainedDeps;
     watch?: DeleteWatch;
+    reparse?: ReparseReader;
   } = {},
 ): Promise<ItemResult> {
   if (item.action.kind === 'empty-recycle-bin') return executeItem(item, options);
 
-  const denied = guardDenial(item, options.guard);
+  const denied = guardDenial(item, options.guard, options.reparse);
   if (denied) return denied;
 
   if (options.contained) {
@@ -304,6 +338,7 @@ export async function executeItemAsync(
       now: options.now,
       guard: options.guard,
       watch: options.watch,
+      reparse: options.reparse,
     });
     const folderKept = keepNewerThanMs !== undefined && outcome.status !== 'already-gone';
     return { ...outcome, ...baseResult(item), action: 'delete-path', ...(folderKept ? { folderKept } : {}) };
@@ -313,15 +348,20 @@ export async function executeItemAsync(
       now: options.now,
       guard: options.guard,
       watch: options.watch,
+      reparse: options.reparse,
     });
     return { ...outcome, ...baseResult(item), action: 'delete-path', folderKept: outcome.status !== 'already-gone' };
   }
-  const outcome = await deletePathTreeAsync(item.path, options.watch);
+  const outcome = await deletePathTreeAsync(item.path, options.watch, options.reparse);
   return { ...outcome, ...baseResult(item), action: 'delete-path' };
 }
 
 /** The refusal for a delete-path item that must not run, or null. Checked again right before anything is removed. */
-export function guardDenial(item: PlanItem, guard: GuardOptions | undefined): ItemResult | null {
+export function guardDenial(
+  item: PlanItem,
+  guard: GuardOptions | undefined,
+  reparse?: ReparseReader,
+): ItemResult | null {
   const limit = item.action.kind === 'delete-path' ? item.action.keepNewerThanMs : undefined;
   const guardResult = checkDeletable(item.path, {
     ...(guard ?? {}),
@@ -331,6 +371,7 @@ export function guardDenial(item: PlanItem, guard: GuardOptions | undefined): It
   if (!guardResult.allowed) return refusal(item, `GUARD-${(guardResult.reason ?? 'denied').toUpperCase()}`);
   if (limit !== undefined && !isUsableAgeLimit(limit)) return refusal(item, 'INVALID-AGE-LIMIT');
   if (limit === undefined && item.ruleId === SYSTEM_TEMP_RULE_ID) return refusal(item, 'GUARD-TEMP-WITHOUT-LIMIT');
+  if (createManagedProbe(reparse).within(item.path)) return refusal(item, 'MANAGED');
   return null;
 }
 
@@ -349,7 +390,12 @@ function baseResult(item: PlanItem): Pick<ItemResult, 'ruleId' | 'path' | 'plann
   return { ruleId: item.ruleId, path: item.path, plannedBytes: item.bytes };
 }
 
-function walkDirectory(dir: string, outcome: DeleteOutcome, deps: Required<DeleteTreeDeps>): void {
+function walkDirectory(
+  dir: string,
+  outcome: DeleteOutcome,
+  deps: Required<Pick<DeleteTreeDeps, 'readdir' | 'lstat'>>,
+  probe: ManagedProbe,
+): void {
   let dirents;
   try {
     dirents = deps.readdir(dir, { withFileTypes: true });
@@ -358,11 +404,16 @@ function walkDirectory(dir: string, outcome: DeleteOutcome, deps: Required<Delet
     return;
   }
 
+  if (probe.holdsCloudFile(dir, dirents)) {
+    outcome.errors.push({ path: dir, code: 'MANAGED' });
+    return;
+  }
+
   for (const dirent of dirents) {
     const abs = join(dir, dirent.name);
 
     if (dirent.isSymbolicLink()) {
-      outcome.errors.push({ path: abs, code: 'ELINK' });
+      outcome.errors.push(leftAlone(abs, probe));
       continue;
     }
 
@@ -375,10 +426,10 @@ function walkDirectory(dir: string, outcome: DeleteOutcome, deps: Required<Delet
         continue;
       }
       if (childStat.isSymbolicLink()) {
-        outcome.errors.push({ path: abs, code: 'ELINK' });
+        outcome.errors.push(leftAlone(abs, probe));
         continue;
       }
-      walkDirectory(abs, outcome, deps);
+      walkDirectory(abs, outcome, deps, probe);
       try {
         rmdirSync(abs);
       } catch (error) {

@@ -14,6 +14,7 @@ const OPEN_EXISTING: u32 = 3;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 const FILE_FULL_DIRECTORY_INFO: i32 = 14;
+const ERROR_FILE_NOT_FOUND: u32 = 2;
 const ERROR_NO_MORE_FILES: u32 = 18;
 const STD_INPUT_HANDLE: u32 = -10i32 as u32;
 const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
@@ -37,6 +38,8 @@ extern "system" {
     fn GetLastError() -> u32;
     fn GetStdHandle(which: u32) -> Handle;
     fn SetErrorMode(mode: u32) -> u32;
+    fn GetModuleHandleA(name: *const u8) -> Handle;
+    fn GetProcAddress(module: Handle, name: *const u8) -> *const c_void;
 }
 
 pub const DIR_BUFFER_BYTES: usize = 64 * 1024;
@@ -54,6 +57,8 @@ impl DirBuffer {
 pub enum Page {
     Entries,
     End,
+    /// "File not found", which some drives (FAT) answer for an empty root.
+    NotFound,
     Failed,
 }
 
@@ -63,7 +68,8 @@ pub struct Directory(Handle);
 impl Directory {
     /// `path` must be a NUL-terminated `\\?\` path. Only the scan root may be a
     /// link; below it a folder that turned into a link since it was listed is
-    /// opened as the link itself, so the scan never leaves the root.
+    /// opened as the link itself, so the scan never leaves the root. It also
+    /// makes sure that listing a cloud folder never downloads anything.
     pub fn open(path: &[u16], follow_link: bool) -> Option<Self> {
         if path.last() != Some(&0) {
             return None;
@@ -111,6 +117,7 @@ impl Directory {
         // SAFETY: takes no arguments and only reads thread-local state.
         match unsafe { GetLastError() } {
             ERROR_NO_MORE_FILES => Page::End,
+            ERROR_FILE_NOT_FOUND => Page::NotFound,
             _ => Page::Failed,
         }
     }
@@ -127,6 +134,26 @@ impl Drop for Directory {
 pub fn silence_error_boxes() {
     // SAFETY: only sets flags for this process.
     unsafe { SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX) };
+}
+
+/// For some programs Windows shows the files of a cloud service as ordinary
+/// ones. This program must see what they are. Windows 10 before 1803 does not
+/// have the setting and always shows them.
+pub fn show_cloud_tags() {
+    const EXPOSE_PLACEHOLDERS: i8 = 2;
+    // SAFETY: both names end with a zero, and ntdll is loaded in every process.
+    let set = unsafe {
+        let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+        GetProcAddress(ntdll, c"RtlSetProcessPlaceholderCompatibilityMode".as_ptr().cast())
+    };
+    if set.is_null() {
+        return;
+    }
+    // SAFETY: the signature is the one in ntifs.h; it only sets a mode of this process.
+    unsafe {
+        let set: extern "system" fn(i8) -> i8 = std::mem::transmute(set);
+        set(EXPOSE_PLACEHOLDERS);
+    }
 }
 
 fn std_file(which: u32) -> Option<File> {

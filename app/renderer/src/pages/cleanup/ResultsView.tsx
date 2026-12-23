@@ -472,6 +472,16 @@ export function ResultsView({ root, category }: ResultsViewProps) {
         {notices.map((notice) => (
           <Notice key={notice}>{notice}</Notice>
         ))}
+        {data.unreadable > 0 ? (
+          <p className="text-caption text-ink-2">
+            {data.unreadable === 1
+              ? '1 place on this drive could not be read, so its size is not included.'
+              : `${formatCount(data.unreadable)} places on this drive could not be read, so their sizes are not included.`}
+          </p>
+        ) : null}
+        {data.unchecked.includes('recycle-bin') ? (
+          <p className="text-caption text-ink-2">The Recycle Bin could not be checked, so it is not in this list.</p>
+        ) : null}
         {empty ? (
           <Card>
             <EmptyState

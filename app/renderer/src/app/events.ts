@@ -191,7 +191,7 @@ export function startEvents(api: DustApi, scheduler: Scheduler = browserSchedule
         applyNow(event.runId, { outcome: { type: 'finished', status: event.status } });
         break;
       case 'failed':
-        applyNow(event.runId, { outcome: { type: 'failed', message: event.message } });
+        applyNow(event.runId, { outcome: { type: 'failed', message: event.message, reason: event.reason } });
         break;
       case 'cleaned':
         flush();

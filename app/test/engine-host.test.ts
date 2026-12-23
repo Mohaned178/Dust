@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { AggregateTree, HoldingStore, SnapshotStore, buildSnapshot, volumeRootOf } from '@dust/core';
 import type {
   InstalledAppsSnapshot,
@@ -506,6 +506,50 @@ describe('createEngineHost', () => {
 
     expect(event).toMatchObject({ type: 'failed', message: 'worker exploded' });
     expect((await host.getDashboard()).scan).toBeNull();
+  });
+
+  it('keeps the last scan and its results when the drive cannot be read', async () => {
+    let fake!: FakeSession;
+    const host = createEngineHost({
+      store,
+      pool: false,
+      listVolumes: volumeList,
+      getVolumeUsage: () => [],
+      createRules: () => [],
+      createSession: (options) => (fake = new FakeSession(options)),
+    });
+    const scanned = new AggregateTree();
+    scanned.addFolder({
+      path: tree.root,
+      bytes: 30,
+      allocatedBytes: 8192,
+      fileCount: 2,
+      folderCount: 0,
+      linkCount: 0,
+      newestMtimeMs: 1,
+      errorCount: 3,
+      partial: false,
+    });
+    const finished = nextEvent(host, 'finished');
+    await host.startAnalyze(tree.root);
+    fake.finish({ ...emptyScanResult(tree.root, 'complete'), tree: scanned });
+    await finished;
+    const results = host.getResultsSummary(tree.root);
+    expect(results).toMatchObject({ source: 'live', unreadable: 3 });
+    const saved = store.load();
+
+    const failed = nextEvent(host, 'failed');
+    await host.startAnalyze(tree.root);
+    fake.fail(Object.assign(new Error('could not be read'), { name: 'ScanUnreadableError' }));
+
+    expect(await failed).toMatchObject({ reason: 'unreadable' });
+    expect(host.getResultsSummary(tree.root)).toEqual(results);
+    expect(store.load()).toEqual(saved);
+    expect((await host.getDashboard()).scan).toBeNull();
+
+    // The same figure after a restart, read from the saved scan.
+    const restarted = createEngineHost({ store, pool: false, listVolumes: volumeList, getVolumeUsage: () => [] });
+    expect(restarted.getResultsSummary(tree.root)).toMatchObject({ source: 'snapshot', unreadable: 3 });
   });
 
   it('passes pins and an external-drive predicate into rule creation', async () => {
@@ -1750,6 +1794,38 @@ describe('createEngineHost', () => {
     expect(recycleCalls).toBe(1);
   });
 
+  it.each([
+    ['names a Recycle Bin that could not be checked in the system drive results', true, ['recycle-bin']],
+    ['does not name it in the results of another drive', false, []],
+  ])('%s', async (_name, system, expected) => {
+    let fake!: FakeSession;
+    const recycleRule: Rule = {
+      id: 'recycle-bin',
+      category: 'recycle-bin',
+      title: 'Recycle Bin',
+      action: { kind: 'empty-recycle-bin' },
+      match: (ctx) => {
+        ctx.unchecked?.('recycle-bin');
+        return [];
+      },
+    };
+    const host = createEngineHost({
+      store,
+      pool: false,
+      systemRoot: system ? parse(tree.root).root : 'Q:\\',
+      listVolumes: volumeList,
+      getVolumeUsage: () => [],
+      createRules: () => [recycleRule],
+      createSession: (options) => (fake = new FakeSession(options)),
+    });
+
+    const finished = nextEvent(host, 'finished');
+    await host.startAnalyze(tree.root);
+    fake.finish(emptyScanResult(tree.root, 'complete'));
+    await finished;
+    expect(host.getResultsSummary(tree.root)).toMatchObject({ source: 'live', unchecked: expected });
+  });
+
   it('runs live category ticks on the slower default interval', async () => {
     let fake!: FakeSession;
     let clock = 0;
@@ -1980,6 +2056,53 @@ describe('createEngineHost', () => {
     expect(cancelled).toBe(true);
     expect(await pending).toEqual({ ok: false, reason: 'failed', message: 'Quick clean cancelled' });
     expect(sessions).toBe(0);
+  });
+
+  it('tells quick-clean rules which folders another program looks after, and skips one that cannot be read', async () => {
+    const seen: string[][] = [];
+    const rule: Rule = {
+      id: 'fixture-two',
+      category: 'temp',
+      title: 'Fixture two',
+      action: { kind: 'delete-path' },
+      match: (ctx) => {
+        seen.push(ctx.markers.map((marker) => `${marker.kind} ${marker.path}`));
+        return ['temp', 'temp2'].map((name) => ({
+          path: join(tree.root, name),
+          bytes: ctx.tree.get(join(tree.root, name))?.bytes ?? 0,
+          grade: 'safe' as const,
+          recovery: { kind: 'junk' as const, reason: 'fixture junk' },
+          evidence: 'fixture',
+        }));
+      },
+    };
+    const cloud = join(tree.root, 'temp', 'cloud');
+    const host = createEngineHost({
+      store,
+      pool: false,
+      env: ruleEnvFor(tree.root),
+      listVolumes: volumeList,
+      getVolumeUsage: () => [],
+      createRules: () => [rule],
+      createSession: (options) => {
+        const fake = new FakeSession(options);
+        queueMicrotask(() => {
+          if (options.root.endsWith('temp2')) {
+            fake.fail(Object.assign(new Error('could not be read'), { name: 'ScanUnreadableError' }));
+            return;
+          }
+          const markers = [
+            { kind: 'managed-folder' as const, path: cloud },
+            { kind: 'git-dir' as const, path: join(cloud, '.git') },
+          ];
+          fake.finish({ ...emptyScanResult(options.root, 'complete'), markers });
+        });
+        return fake;
+      },
+    });
+
+    expect(await host.previewClean({ scope: 'quick' })).toMatchObject({ ok: true });
+    expect(seen.at(-1)).toEqual([`managed-folder ${cloud}`]);
   });
 
   it('stops starting targeted sessions after a quick-clean cancel', async () => {

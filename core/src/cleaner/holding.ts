@@ -13,6 +13,8 @@ import {
 import { basename, dirname, join, normalize, parse } from 'node:path';
 import { deletePathTreeAsync } from './executor';
 import type { DeleteError } from './executor';
+import { createManagedProbe } from './managed-live';
+import type { ReparseReader } from './managed-live';
 
 // The holding area keeps review-grade deletions for a few days so a clean can
 // be undone. Items are moved, not copied: the holding folder is on the same
@@ -83,6 +85,8 @@ export interface HoldingOptions {
   now?: () => number;
   /** Marks a newly created <X>:\.dust-holding folder hidden; best effort. */
   hide?: (path: string) => void;
+  /** How Windows is asked whether another program looks after an entry. Replaced in tests. */
+  reparse?: ReparseReader;
 }
 
 const DRIVE_ROOT = /^[a-z]:\\$/i;
@@ -94,6 +98,7 @@ export class HoldingStore {
   private readonly systemHoldingRoot: string;
   private readonly now: () => number;
   private readonly hide: (path: string) => void;
+  private readonly reparse: ReparseReader | undefined;
   /** Sessions being emptied; Undo and a second empty wait for the first to finish rather than race it. */
   private readonly emptying = new Set<string>();
 
@@ -102,6 +107,7 @@ export class HoldingStore {
     this.systemHoldingRoot = normalize(options.systemHoldingRoot);
     this.now = options.now ?? Date.now;
     this.hide = options.hide ?? hideWithAttrib;
+    this.reparse = options.reparse;
   }
 
   /** The holding folder on the same volume as `path`, or null for paths that cannot be held (UNC, relative). */
@@ -126,10 +132,13 @@ export class HoldingStore {
       entries: [],
     };
     const moves: Array<{ index: number; entry: HoldEntry }> = [];
+    const probe = createManagedProbe(this.reparse);
     const results = items.map(({ path, bytes }, index): HoldResult => {
       const original = normalize(path);
       const root = this.holdingRootFor(original);
       if (root === null) return { status: 'failed', code: 'HOLD-UNSUPPORTED-PATH' };
+      // Moving out of a cloud folder deletes on the other devices just as deleting does.
+      if (probe.within(original)) return { status: 'failed', code: 'MANAGED' };
       try {
         lstatSync(original);
       } catch (error) {
@@ -233,7 +242,7 @@ export class HoldingStore {
     try {
       for (const entry of manifest.entries) {
         if (entry.state !== 'held') continue;
-        const outcome = await deletePathTreeAsync(entry.held);
+        const outcome = await deletePathTreeAsync(entry.held, undefined, this.reparse);
         result.freedBytes += outcome.deletedBytes;
         if (outcome.status === 'done' || outcome.status === 'already-gone') {
           entry.state = 'purged';

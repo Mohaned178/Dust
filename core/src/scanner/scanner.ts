@@ -24,6 +24,8 @@ export interface ScanStats {
   aborted: boolean;
   markers: Marker[];
   notableFiles: NotableFile[];
+  /** The root itself could not be listed. */
+  rootUnreadable: boolean;
 }
 
 interface ScanState {
@@ -34,7 +36,10 @@ interface ScanState {
   entriesSeen: number;
   aborted: boolean;
   markers: Marker[];
+  // A folder is reported as managed by its parent and again by its own files.
+  managedFolders: Set<string>;
   notable: NotableFileList;
+  rootUnreadable: boolean;
 }
 
 export function scanTree(config: ScanConfig): ScanStats {
@@ -46,9 +51,11 @@ export function scanTree(config: ScanConfig): ScanStats {
     entriesSeen: 0,
     aborted: false,
     markers: [],
+    managedFolders: new Set(),
     notable: new NotableFileList(),
+    rootUnreadable: false,
   };
-  const rootRecord = scanDir(config.root, true, config, state);
+  const rootRecord = scanDir(config.root, true, config, state, true);
   return {
     rootRecord,
     filesScanned: state.filesScanned,
@@ -57,10 +64,11 @@ export function scanTree(config: ScanConfig): ScanStats {
     aborted: state.aborted,
     markers: state.markers,
     notableFiles: state.notable.toArray(),
+    rootUnreadable: state.rootUnreadable,
   };
 }
 
-function scanDir(dir: string, trackMtime: boolean, config: ScanConfig, state: ScanState): FolderRecord {
+function scanDir(dir: string, trackMtime: boolean, config: ScanConfig, state: ScanState, isRoot = false): FolderRecord {
   if (config.signal?.aborted) {
     state.aborted = true;
     return emptyRecord(dir, true);
@@ -68,6 +76,7 @@ function scanDir(dir: string, trackMtime: boolean, config: ScanConfig, state: Sc
 
   const result = scanDirectory(dir, trackMtime, {
     enumerator: config.enumerator,
+    isRoot,
     isExcluded: config.isExcluded,
     clusterSize: config.clusterSize,
     shouldAbort: () => config.signal?.aborted === true,
@@ -79,6 +88,7 @@ function scanDir(dir: string, trackMtime: boolean, config: ScanConfig, state: Sc
     },
   });
   state.errors += result.errorCount;
+  if (isRoot) state.rootUnreadable = result.unreadable;
   if (result.aborted) state.aborted = true;
 
   let bytes = result.directBytes;
@@ -91,6 +101,10 @@ function scanDir(dir: string, trackMtime: boolean, config: ScanConfig, state: Sc
   let partial = result.partial;
 
   for (const marker of result.markers) {
+    if (marker.kind === 'managed-folder') {
+      if (state.managedFolders.has(marker.path)) continue;
+      state.managedFolders.add(marker.path);
+    }
     state.markers.push(marker);
     config.onMarker?.(marker);
   }

@@ -23,6 +23,8 @@ export interface CoordinatorResult {
   markers: Marker[];
   notableFiles: NotableFile[];
   aborted: boolean;
+  /** The root itself could not be listed, or no worker lived to list it. */
+  rootUnreadable: boolean;
 }
 
 interface Task {
@@ -78,6 +80,7 @@ export class ScanCoordinator {
   private stopping = false;
   private aborted = false;
   private rootRecord: FolderRecord | null = null;
+  private rootListed = false;
   private resolveRun: ((result: CoordinatorResult) => void) | null = null;
   private filesScanned = 0;
   private bytesSeen = 0;
@@ -175,6 +178,7 @@ export class ScanCoordinator {
     if (this.finalizedPaths.has(open.path)) return;
     const accumulator = this.ensure(open.path);
     if (!accumulator.opened) {
+      if (open.isRoot) this.rootListed = !open.unreadable;
       accumulator.opened = true;
       accumulator.isRoot = open.isRoot;
       accumulator.directBytes = open.directBytes;
@@ -374,6 +378,7 @@ export class ScanCoordinator {
         markers: [...this.markers],
         notableFiles: this.notableFiles.toArray(),
         aborted: this.aborted,
+        rootUnreadable: !this.aborted && !this.rootListed,
       });
     });
   }

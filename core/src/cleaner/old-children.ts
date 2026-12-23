@@ -6,6 +6,8 @@ import type { DeleteOutcome } from './executor';
 import type { HoldResult } from './holding';
 import { canonicalizePath, tempRootKeys } from './guard';
 import type { GuardOptions } from './guard';
+import { createManagedProbe } from './managed-live';
+import type { ManagedProbe, ReparseReader } from './managed-live';
 import { codeOf, deriveStatus, isStopped, removeDirectoryAsync, removeFileAsync } from './remove';
 import type { DeleteWatch } from './remove';
 
@@ -18,6 +20,8 @@ import type { DeleteWatch } from './remove';
 // - A child is checked again right before it is removed, and each file in it right before it is unlinked. A new file
 //   found then stops the removal of that child.
 // - Links are never followed, and are reported the way deletePathTreeAsync reports them.
+// - A child with something in it that another program looks after stays as a whole. Windows is asked before lstat,
+//   which takes a cloud file for an ordinary one.
 
 export interface OldChildrenDeps {
   now?: () => number;
@@ -26,6 +30,7 @@ export interface OldChildrenDeps {
   /** Extra Temp folders that must survive when they are inside the target. */
   guard?: GuardOptions;
   watch?: DeleteWatch;
+  reparse?: ReparseReader;
 }
 
 export interface OldChild {
@@ -47,6 +52,9 @@ export function isOldEntry(
 export class OldChildrenScan {
   readonly lstat: (path: string) => Promise<Stats>;
   readonly readdir: (path: string) => Promise<string[]>;
+  private readonly probe: ManagedProbe;
+  /** What the listings showed to have a reparse tag. Null when the listing is not our own, so everything is asked. */
+  private readonly tagged: Set<string> | null;
   private readonly now: () => number;
   /** Hard-linked files with a name removed by this run; losing a name updates the changed time of the others. */
   private readonly unlinked = new Set<string>();
@@ -56,8 +64,27 @@ export class OldChildrenScan {
     deps: OldChildrenDeps,
   ) {
     this.lstat = deps.lstat ?? ((path) => lstat(path));
-    this.readdir = deps.readdir ?? ((path) => readdir(path));
+    const tagged = deps.readdir === undefined ? new Set<string>() : null;
+    this.tagged = tagged;
+    this.readdir =
+      deps.readdir ??
+      (async (path) =>
+        (await readdir(path, { withFileTypes: true })).map((item) => {
+          if (item.isSymbolicLink()) tagged!.add(join(path, item.name));
+          return item.name;
+        }));
     this.now = deps.now ?? Date.now;
+    this.probe = createManagedProbe(deps.reparse);
+  }
+
+  /** Another program looks after this listed entry. Only one with a reparse tag needs the question. */
+  isManaged(path: string): boolean {
+    return (this.tagged === null || this.tagged.has(path)) && this.probe.entry(path);
+  }
+
+  /** The path is managed, or something above it is. */
+  isWithinManaged(path: string): boolean {
+    return this.probe.within(path);
   }
 
   isOld(stat: Stats): boolean {
@@ -76,6 +103,7 @@ export class OldChildrenScan {
     let bytes = 0;
     for (const name of await this.readdir(path)) {
       const child = join(path, name);
+      if (this.isManaged(child)) throw new ManagedInside(child);
       const childStat = await this.lstat(child);
       // A folder on another volume is a mounted drive, which is a link in all but name.
       if (childStat.isDirectory() && childStat.dev !== stat.dev) return null;
@@ -108,6 +136,7 @@ export async function forEachOldChild(
 
   const root = canonicalizePath(target);
   const scan = new OldChildrenScan(limit, deps);
+  if (scan.isWithinManaged(root)) return fail('MANAGED');
   let rootStat: Stats;
   let names: string[];
   try {
@@ -134,6 +163,7 @@ export async function forEachOldChild(
       continue;
     }
     try {
+      if (scan.isManaged(path)) throw new ManagedInside(path);
       const stat = await scan.lstat(path);
       if (stat.isSymbolicLink()) {
         outcome.errors.push({ path, code: 'ELINK' });
@@ -148,7 +178,8 @@ export async function forEachOldChild(
       }
       await handle({ path, bytes }, again, scan, outcome);
     } catch (error) {
-      if (error instanceof KeepChild) kept += 1;
+      if (error instanceof ManagedInside) outcome.errors.push({ path: error.path, code: 'MANAGED' });
+      else if (error instanceof KeepChild) kept += 1;
       else if (await isGone(path, scan)) continue;
       // Something inside could not be read (or vanished while reading), so its age is unknown.
       else kept += 1;
@@ -161,6 +192,13 @@ export async function forEachOldChild(
 
 /** Thrown when a child turns out to be in use after all; what is left of it stays. */
 class KeepChild extends Error {}
+
+/** Another program looks after this, so the child it is in stays. */
+class ManagedInside extends Error {
+  constructor(readonly path: string) {
+    super('managed');
+  }
+}
 
 export function deleteOldChildrenAsync(
   target: string,
@@ -206,6 +244,7 @@ export async function holdOldChildrenAsync(
   const scan = new OldChildrenScan(limit ?? Number.NaN, deps);
   const isStillOld = async (path: string): Promise<boolean> => {
     try {
+      if (scan.isManaged(path)) return false;
       const stat = await scan.lstat(path);
       return !stat.isSymbolicLink() && scan.isOld(stat);
     } catch {
@@ -241,7 +280,14 @@ async function removeOldTree(
     await removeFileAsync(path, stat.size, outcome, watch);
     return;
   }
-  for (const name of await scan.readdir(path)) {
+  const names = await scan.readdir(path);
+  // Found while the age was judged, unless it appeared since: then the whole folder stays.
+  const managed = names.map((name) => join(path, name)).find((child) => scan.isManaged(child));
+  if (managed !== undefined) {
+    outcome.errors.push({ path: managed, code: 'MANAGED' });
+    return;
+  }
+  for (const name of names) {
     const child = join(path, name);
     let childStat: Stats;
     try {

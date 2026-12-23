@@ -13,7 +13,7 @@ import type { ExclusionConfig } from '../scanner/exclusions';
 // free to use the TypeScript walker with an untouched tree.
 
 const HEADER_BYTES = 12;
-const VERSION = 5;
+const VERSION = 6;
 const FRAME_HEADER_BYTES = 5;
 const MAX_FRAME_BYTES = 1024 * 1024;
 const FRAME_PROGRESS = 1;
@@ -201,6 +201,7 @@ export class NativeScanDecoder {
           this.folders += 1;
           if (head & 32) this.markers += 1;
           if (head & 64) this.markers += 1;
+          if (head & 128) this.markers += 1;
         } else {
           this.markers += 1;
         }
@@ -257,6 +258,7 @@ export async function replayNativeTree(tree: Buffer[], root: string, handlers: R
         } else {
           if (head & 32) handlers.onMarker({ kind: 'node-modules', path });
           if (head & 64) handlers.onMarker({ kind: 'git-dir', path });
+          if (head & 128) handlers.onMarker({ kind: 'managed-folder', path });
           paths.push(path);
         }
       }

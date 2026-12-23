@@ -83,6 +83,8 @@ function summary(overrides: Partial<ResultsSummaryState> = {}): ResultsSummarySt
       'npm-projects': [],
     },
     notes: [],
+    unreadable: 0,
+    unchecked: [],
     ...overrides,
   };
 }
@@ -431,6 +433,29 @@ describe('notices', () => {
   it('explains a cancelled scan', async () => {
     await openResults({ getResultsSummary: async () => summary({ status: 'cancelled' }) });
     expect(screen.getByText('Scan cancelled. Showing what was found.')).toBeInTheDocument();
+  });
+
+  it.each([
+    [1, '1 place on this drive could not be read, so its size is not included.'],
+    [1111, '1,111 places on this drive could not be read, so their sizes are not included.'],
+  ])('says that %i could not be read', async (unreadable, text) => {
+    await openResults({ getResultsSummary: async () => summary({ unreadable }) });
+    expect(screen.getByText(text)).toBeInTheDocument();
+  });
+
+  it('says nothing when everything was read', async () => {
+    await openResults();
+    expect(screen.queryByText(/could not be read/)).not.toBeInTheDocument();
+  });
+
+  it('says that the Recycle Bin could not be checked', async () => {
+    await openResults({ getResultsSummary: async () => summary({ unchecked: ['recycle-bin'] }) });
+    expect(screen.getByText('The Recycle Bin could not be checked, so it is not in this list.')).toBeInTheDocument();
+  });
+
+  it('says nothing about the Recycle Bin when it was checked', async () => {
+    await openResults();
+    expect(screen.queryByText(/could not be checked/)).not.toBeInTheDocument();
   });
 
   it('offers a first scan when none exists', async () => {
@@ -987,6 +1012,15 @@ describe('Scan view', () => {
     expect(screen.getByText('The drive went away.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(startAnalyze).toHaveBeenCalledWith('C:\\');
+  });
+
+  it('says in plain words that a drive could not be read', async () => {
+    render(<App api={makeApi()} />);
+    startRun({ outcome: { type: 'failed', message: 'D:\\ could not be read', reason: 'unreadable' } });
+    act(() => {
+      useNavStore.getState().navigate('cleanup', { view: 'scan', root: 'D:\\', runId: 'run-1', usedBytes: null });
+    });
+    expect(await screen.findByText('Dust could not read D:. Nothing was changed.')).toBeInTheDocument();
   });
 
   it('opens the running scan from the sidebar', async () => {

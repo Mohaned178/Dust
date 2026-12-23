@@ -65,6 +65,14 @@ export interface ScanResult {
   method?: ScanMethod;
 }
 
+/** The scan root itself could not be listed, so there is no result to show. */
+export class ScanUnreadableError extends Error {
+  constructor(readonly root: string) {
+    super(`${root} could not be read`);
+    this.name = 'ScanUnreadableError';
+  }
+}
+
 export class ScanSession {
   private readonly controller = new AbortController();
   private readonly abortFlag = new Int32Array(new SharedArrayBuffer(4));
@@ -139,6 +147,7 @@ export class ScanSession {
     this.coordinator = coordinator;
 
     const pooled = await coordinator.run();
+    if (pooled.rootUnreadable && !this.controller.signal.aborted) throw new ScanUnreadableError(root);
     tree.addFolder(pooled.rootRecord);
 
     return {
@@ -339,6 +348,9 @@ export class ScanSession {
       },
     });
 
+    if (stats.rootUnreadable && !stats.aborted && !this.controller.signal.aborted) {
+      throw new ScanUnreadableError(root);
+    }
     tree.addFolder(stats.rootRecord);
 
     return {

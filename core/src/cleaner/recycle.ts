@@ -1,5 +1,7 @@
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createManagedProbe, hasManagedInside } from './managed-live';
+import type { ReparseReader } from './managed-live';
 
 export interface StageResult {
   ok: boolean;
@@ -74,7 +76,14 @@ export function createPowerShellRecycleRunner(): RecycleRunner {
     });
 }
 
-export async function stageToRecycleBin(path: string, options: { run?: RecycleRunner } = {}): Promise<StageResult> {
+export async function stageToRecycleBin(
+  path: string,
+  options: { run?: RecycleRunner; reparse?: ReparseReader } = {},
+): Promise<StageResult> {
+  // The Recycle Bin of this PC does not hold back a delete on the other devices.
+  if (createManagedProbe(options.reparse).within(path) || (await hasManagedInside(path, options.reparse))) {
+    return { ok: false, code: 'MANAGED' };
+  }
   const run = options.run ?? createPowerShellRecycleRunner();
   try {
     return await run(path);
@@ -120,12 +129,19 @@ function parseFailedIndices(stdout: string): Set<number> {
 
 export async function stageManyToRecycleBin(
   paths: readonly string[],
-  options: { run?: RecycleBatchRunner } = {},
+  options: { run?: RecycleBatchRunner; reparse?: ReparseReader } = {},
 ): Promise<Map<string, StageResult>> {
   const run = options.run ?? createPowerShellRecycleBatchRunner();
   const results = new Map<string, StageResult>();
-  for (let start = 0; start < paths.length; start += RECYCLE_BATCH_SIZE) {
-    const chunk = paths.slice(start, start + RECYCLE_BATCH_SIZE);
+  const probe = createManagedProbe(options.reparse);
+  const allowed: string[] = [];
+  for (const path of paths) {
+    if (probe.within(path) || (await hasManagedInside(path, options.reparse))) {
+      results.set(path, { ok: false, code: 'MANAGED' });
+    } else allowed.push(path);
+  }
+  for (let start = 0; start < allowed.length; start += RECYCLE_BATCH_SIZE) {
+    const chunk = allowed.slice(start, start + RECYCLE_BATCH_SIZE);
     let staged: StageResult[];
     try {
       staged = await run(chunk);

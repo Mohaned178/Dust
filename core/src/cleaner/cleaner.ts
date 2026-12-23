@@ -7,6 +7,8 @@ import { defaultEmptyRecycleBinAsync, executeItemAsync, guardDenial, refusal } f
 import { holdOldChildrenAsync } from './old-children';
 import type { EmptyRecycleBinResult, ItemResult } from './executor';
 import type { HoldingStore } from './holding';
+import { hasManagedInside } from './managed-live';
+import type { ReparseReader } from './managed-live';
 import type { PlanItem } from './plan';
 import type { DeleteWatch } from './remove';
 
@@ -31,6 +33,8 @@ export type CleanerOptions = BuildPlanOptions & {
    * When Windows does not offer the calls for it, items are refused; they are never deleted by path instead.
    */
   contained?: boolean | ContainedDeps;
+  /** How Windows is asked whether another program looks after an entry. Replaced in tests. */
+  reparse?: ReparseReader;
 };
 
 export interface ExecuteOptions {
@@ -168,6 +172,7 @@ export class Cleaner {
               guard: this.options.guard,
               now: this.options.now,
               contained: this.options.contained,
+              reparse: this.options.reparse,
               watch,
               ...(recycleBinResult === null ? {} : { runEmptyRecycleBin: () => recycleBinResult }),
             });
@@ -202,7 +207,7 @@ export class Cleaner {
 
   private async holdItem(item: PlanItem, sessionId: string, holding: HoldingStore): Promise<ItemResult> {
     const base = { ruleId: item.ruleId, path: item.path, action: item.action.kind, plannedBytes: item.bytes };
-    const denied = guardDenial(item, this.options.guard);
+    const denied = guardDenial(item, this.options.guard, this.options.reparse);
     if (denied) return denied;
     // Moving to the holding area goes by path.
     if (this.options.contained) return refusal(item, 'HOLD-NOT-CONTAINED');
@@ -211,11 +216,12 @@ export class Cleaner {
       const outcome = await holdOldChildrenAsync(
         item.path,
         item.action.keepNewerThanMs,
-        { now: this.options.now, guard: this.options.guard },
+        { now: this.options.now, guard: this.options.guard, reparse: this.options.reparse },
         (children) => holding.holdMany(sessionId, children),
       );
       return { ...base, ...outcome, folderKept: outcome.status !== 'already-gone' };
     }
+    if (await hasManagedInside(item.path, this.options.reparse)) return refusal(item, 'MANAGED');
     const held = holding.hold(sessionId, item.path, item.bytes);
     if (held.status === 'held') {
       return { ...base, status: 'done', deletedBytes: 0, heldBytes: item.bytes, skippedLocked: 0, errors: [] };

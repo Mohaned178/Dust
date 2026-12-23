@@ -2,6 +2,8 @@ import { isUsableAgeLimit } from './action';
 import type { DeleteOutcome } from './executor';
 import { canonicalizePath, tempRootKeys } from './guard';
 import type { GuardOptions } from './guard';
+import { createManagedProbe } from './managed-live';
+import type { ManagedProbe, ReparseReader } from './managed-live';
 import { NtFiles, isPlainName, loadNtCalls } from './nt-files';
 import type { NtCalls, NtDirEntry, NtFileInfo, NtHandle, OpenRights } from './nt-files';
 import { isOldEntry } from './old-children';
@@ -25,6 +27,8 @@ export interface ContainedDeps {
   loadCalls?: () => NtCalls | null;
   /** For tests: runs at the moments a program could interfere. */
   hook?: (moment: 'listed' | 'open' | 'delete', path: string) => void | Promise<void>;
+  /** How Windows is asked whether another program looks after an entry. Replaced in tests. */
+  reparse?: ReparseReader;
 }
 
 export interface ContainedOptions extends ContainedDeps {
@@ -40,6 +44,13 @@ const WORK_SLICE_MS = 10;
 
 /** Thrown when an entry turns out to be new or replaced after all; what is left of its tree stays. */
 class KeepEntry extends Error {}
+
+/** Another program looks after this, so the child it is in stays. */
+class ManagedInside extends Error {
+  constructor(readonly path: string) {
+    super('managed');
+  }
+}
 
 export async function deleteContained(target: string, options: ContainedOptions = {}): Promise<DeleteOutcome> {
   const limit = options.keepNewerThanMs;
@@ -61,7 +72,11 @@ export async function deleteContained(target: string, options: ContainedOptions 
   }
   if (calls === null) return fail(CONTAINED_UNAVAILABLE);
 
-  const run = new ContainedRun(new NtFiles(calls), options, outcome);
+  const probe = createManagedProbe(options.reparse);
+  // By path, which is safe here: it only ever refuses.
+  if (probe.within(root)) return fail('MANAGED');
+
+  const run = new ContainedRun(new NtFiles(calls), options, outcome, probe);
   let volume: NtHandle;
   try {
     volume = run.files.openVolume(drive);
@@ -70,7 +85,8 @@ export async function deleteContained(target: string, options: ContainedOptions 
   }
   try {
     await run.descend(volume, parts, async (folder, name, info) => {
-      if (limit === undefined) return run.removeTree(folder, { name, directory: info.directory }, root);
+      if (limit === undefined)
+        return run.removeTree(folder, { name, directory: info.directory, link: info.link }, root);
       if (!info.directory) throw Object.assign(new Error('not a folder'), { code: 'NOT-A-FOLDER' });
       await run.removeOldChildren(folder, name, root);
     });
@@ -93,6 +109,7 @@ class ContainedRun {
     readonly files: NtFiles,
     private readonly options: ContainedOptions,
     private readonly outcome: DeleteOutcome,
+    private readonly probe: ManagedProbe,
   ) {}
 
   /** Opens one entry, reads what it is from the handle, and always closes it. */
@@ -135,15 +152,18 @@ class ContainedRun {
   }
 
   /** Bytes of an entry when all of it is old and readable, else null. Throws when something cannot be read. */
-  private oldBytes(folder: NtHandle, entry: NtDirEntry): Promise<number | null> {
+  private oldBytes(folder: NtHandle, entry: NtDirEntry, path: string): Promise<number | null> {
     return this.withEntry(folder, entry.name, { list: entry.directory }, async (handle, info) => {
       if (!this.isOld(info)) return null;
-      if (info.link) return 0;
+      if (info.link) {
+        if (this.probe.entry(path)) throw new ManagedInside(path);
+        return 0;
+      }
       if (info.directory !== entry.directory) return null;
       if (!info.directory) return info.size;
       let bytes = 0;
       for (const child of this.files.list(handle)) {
-        const childBytes = await this.oldBytes(handle, child);
+        const childBytes = await this.oldBytes(handle, child, `${path}\\${child.name}`);
         if (childBytes === null) return null;
         bytes += childBytes;
       }
@@ -169,15 +189,16 @@ class ContainedRun {
         }
         try {
           if (await this.withEntry(handle, entry.name, {}, (_, found) => found.link)) {
-            this.outcome.errors.push({ path: childPath, code: 'ELINK' });
-          } else if ((await this.oldBytes(handle, entry)) === null) {
+            this.outcome.errors.push(this.leftAlone(childPath));
+          } else if ((await this.oldBytes(handle, entry, childPath)) === null) {
             kept += 1;
           } else {
             await this.removeTree(handle, entry, childPath);
           }
-        } catch {
+        } catch (error) {
           // New after all, or something inside could not be read, so its age is unknown.
-          if (!(await this.isGone(handle, entry.name))) kept += 1;
+          if (error instanceof ManagedInside) this.outcome.errors.push({ path: error.path, code: 'MANAGED' });
+          else if (!(await this.isGone(handle, entry.name))) kept += 1;
         }
       }
       this.outcome.keptRecent = kept;
@@ -255,6 +276,11 @@ class ContainedRun {
       this.outcome.errors.push({ path, code: codeOf(error) });
     }
     await this.options.hook?.('listed', path);
+    // A cloud file makes all of its folder managed, so nothing next to it goes either.
+    if (children.some((child) => child.link && this.probe.cloudFile(`${path}\\${child.name}`))) {
+      this.outcome.errors.push({ path, code: 'MANAGED' });
+      return;
+    }
     for (const child of children) {
       if (isStopped(this.outcome, this.options.watch)) return;
       await this.removeTree(handle, child, `${path}\\${child.name}`);
@@ -278,7 +304,13 @@ class ContainedRun {
     const code = codeOf(error);
     if (code === 'ENOENT' && this.options.keepNewerThanMs !== undefined) return;
     if (!directory && isLockedCode(code)) noteLocked(this.outcome, path);
+    else if (code === 'ELINK') this.outcome.errors.push(this.leftAlone(path));
     else this.outcome.errors.push({ path, code });
+  }
+
+  /** A link is left where it is. What another program looks after is too, and is named as that. */
+  private leftAlone(path: string): { path: string; code: string } {
+    return { path, code: this.probe.entry(path) ? 'MANAGED' : 'ELINK' };
   }
 }
 

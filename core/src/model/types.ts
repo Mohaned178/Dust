@@ -7,6 +7,8 @@ export interface Entry {
   mtimeMs: number;
   /** On-disk allocation when the enumerator reports it; otherwise derived from the cluster size. */
   allocated?: number;
+  /** Another program, like a cloud service, looks after it. See isManagedEntry in src/scanner/reparse.ts. */
+  managed?: boolean;
 }
 
 export interface FolderRecord {
@@ -27,9 +29,11 @@ export type ProjectFileKind = 'cargo-toml' | 'csproj' | 'pom-xml' | 'gradle-buil
 export interface Marker {
   /**
    * cachedir-tag: a file named CACHEDIR.TAG, which marks its folder as a cache. Its content is not checked.
+   * managed-folder: another program looks after the folder, or after a file directly in it, so nothing in it may be
+   * offered for deleting. The path is the folder itself.
    * The ProjectFileKind ones are files that make their folder a project; see src/scanner/project-files.ts.
    */
-  kind: 'package-json' | 'node-modules' | 'git-dir' | 'cachedir-tag' | ProjectFileKind;
+  kind: 'package-json' | 'node-modules' | 'git-dir' | 'cachedir-tag' | 'managed-folder' | ProjectFileKind;
   path: string;
 }
 

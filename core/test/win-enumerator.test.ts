@@ -1,7 +1,9 @@
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { NodeFsEnumerator } from '../src/scanner/enumerator';
+import { NodeFsEnumerator, type Enumerator, type ListResult } from '../src/scanner/enumerator';
 import {
+  FallbackEnumerator,
+  FolderListError,
   WindowsDirInfoEnumerator,
   WindowsFindEnumerator,
   createPlatformEnumerator,
@@ -149,7 +151,7 @@ describe.runIf(onWindows)('createPlatformEnumerator', () => {
     const previous = process.env.DUST_ENUMERATOR;
     delete process.env.DUST_ENUMERATOR;
     try {
-      expect(createPlatformEnumerator()).toBeInstanceOf(WindowsDirInfoEnumerator);
+      expect(createPlatformEnumerator()).toBeInstanceOf(FallbackEnumerator);
     } finally {
       if (previous === undefined) delete process.env.DUST_ENUMERATOR;
       else process.env.DUST_ENUMERATOR = previous;
@@ -165,5 +167,193 @@ describe.runIf(onWindows)('createPlatformEnumerator', () => {
       if (previous === undefined) delete process.env.DUST_ENUMERATOR;
       else process.env.DUST_ENUMERATOR = previous;
     }
+  });
+});
+
+// Stand-ins for kernel32, so that entries and errors no test disk can produce are still read.
+
+interface Listed {
+  name: string;
+  attributes: number;
+  tag?: number;
+  size?: number;
+  allocated?: number;
+}
+
+/** One FILE_FULL_DIR_INFO page. */
+function page(listed: Listed[]): Buffer {
+  const records = listed.map((entry, index) => {
+    const name = Buffer.from(entry.name, 'utf16le');
+    const out = Buffer.alloc(Math.ceil((68 + name.length) / 8) * 8);
+    if (index < listed.length - 1) out.writeUInt32LE(out.length, 0);
+    out.writeBigUInt64LE(BigInt(entry.size ?? 0), 40);
+    out.writeBigUInt64LE(BigInt(entry.allocated ?? 0), 48);
+    out.writeUInt32LE(entry.attributes, 56);
+    out.writeUInt32LE(name.length, 60);
+    out.writeUInt32LE(entry.tag ?? 0, 64);
+    name.copy(out, 68);
+    return out;
+  });
+  return Buffer.concat(records);
+}
+
+/** A reader that gets these pages and then this error. */
+function dirInfo(pages: Buffer[], error = 18, flagsSeen: number[] = []): WindowsDirInfoEnumerator {
+  const reader = new WindowsDirInfoEnumerator(4096);
+  let next = 0;
+  Object.assign(reader, {
+    api: {
+      createFile: (...args: unknown[]) => {
+        flagsSeen.push(args[5] as number);
+        next = 0;
+        return 1n;
+      },
+      getInfo: (_handle: unknown, _class: number, buffer: Buffer) => {
+        const data = pages[next];
+        next += 1;
+        data?.copy(buffer);
+        return data !== undefined;
+      },
+      closeHandle: () => true,
+      getLastError: () => error,
+    },
+  });
+  return reader;
+}
+
+const FILE = 0x20;
+const DIR = 0x10;
+const REPARSE = 0x400;
+const RECALL = 0x40_0000;
+const CLOUD = 0x9000_001a;
+const DEDUP = 0x8000_0013;
+const JUNCTION = 0xa000_0003;
+
+describe.runIf(onWindows)('reading reparse tags', () => {
+  it('tells links from real and managed entries and gives absent content no size', () => {
+    const listing = dirInfo([
+      page([
+        { name: 'junction', attributes: DIR | REPARSE, tag: JUNCTION },
+        { name: 'cloud', attributes: DIR | REPARSE, tag: CLOUD },
+        { name: 'here.docx', attributes: REPARSE, tag: CLOUD, size: 9000, allocated: 12_288 },
+        { name: 'away.docx', attributes: REPARSE | RECALL, tag: CLOUD, size: 9000 },
+        { name: 'dedup.bin', attributes: REPARSE, tag: DEDUP, size: 9000 },
+        // Without the reparse attribute the field means something else.
+        { name: 'plain.txt', attributes: FILE, tag: JUNCTION, size: 5 },
+        // Kept in the MFT: a small allocation, so the content is here.
+        { name: 'small.txt', attributes: 0x1000, size: 5, allocated: 8 },
+      ]),
+    ]).list('F:\\synthetic');
+
+    expect(
+      listing.entries.map(({ name, kind, size, allocated, managed }) => ({ name, kind, size, allocated, managed })),
+    ).toEqual([
+      { name: 'junction', kind: 'link', size: 0 },
+      { name: 'cloud', kind: 'dir', size: 0, managed: true },
+      { name: 'here.docx', kind: 'file', size: 9000, allocated: 12_288, managed: true },
+      { name: 'away.docx', kind: 'file', size: 0, allocated: 0, managed: true },
+      { name: 'dedup.bin', kind: 'file', size: 9000, allocated: 0 },
+      { name: 'plain.txt', kind: 'file', size: 5, allocated: 0 },
+      { name: 'small.txt', kind: 'file', size: 5, allocated: 0 },
+    ]);
+  });
+
+  it('reads the tag and the recall attributes in the Find reader', () => {
+    const found: Listed[] = [
+      { name: 'junction', attributes: DIR | REPARSE, tag: JUNCTION },
+      { name: 'cloud', attributes: DIR | REPARSE, tag: CLOUD },
+      { name: 'away.docx', attributes: REPARSE | RECALL, tag: CLOUD, size: 9000 },
+      { name: 'offline.txt', attributes: 0x1000, size: 7 },
+    ];
+    let next = 0;
+    const fill = (data: Record<string, unknown>): boolean => {
+      const entry = found[next];
+      next += 1;
+      if (!entry) return false;
+      Object.assign(data, {
+        cFileName: entry.name,
+        dwFileAttributes: entry.attributes,
+        dwReserved0: entry.tag ?? 0,
+        nFileSizeLow: entry.size ?? 0,
+      });
+      return true;
+    };
+    const reader = new WindowsFindEnumerator();
+    Object.assign(reader, {
+      api: {
+        findFirst: (_pattern: string, data: Record<string, unknown>) => (fill(data), 1n),
+        findNext: (_handle: unknown, data: Record<string, unknown>) => fill(data),
+        findClose: () => true,
+        getLastError: () => 18,
+      },
+    });
+
+    const entries = reader.list('F:\\synthetic').entries;
+
+    expect(entries.map(({ kind, size, allocated, managed }) => ({ kind, size, allocated, managed }))).toEqual([
+      { kind: 'link', size: 0 },
+      { kind: 'dir', size: 0, managed: true },
+      { kind: 'file', size: 0, allocated: 0, managed: true },
+      { kind: 'file', size: 7 },
+    ]);
+  });
+
+  it('follows a link only for the scan root', () => {
+    const flags: number[] = [];
+    const reader = dirInfo([], 18, flags);
+    reader.list('F:\\synthetic', true);
+    reader.list('F:\\synthetic');
+    expect(flags).toEqual([0x0200_0000, 0x0220_0000]);
+  });
+
+  it('takes a first page of "file not found" or "no more files" as an empty folder', () => {
+    for (const code of [2, 18]) {
+      expect(dirInfo([], code).list('F:\\')).toEqual({ entries: [], entryErrors: 0 });
+    }
+    expect(() => dirInfo([], 5).list('F:\\')).toThrow(FolderListError);
+  });
+
+  it('marks a listing that breaks off as partial', () => {
+    const result = dirInfo([page([{ name: 'a', attributes: FILE }])], 5).list('F:\\synthetic');
+    expect(result).toMatchObject({ entryErrors: 1, partial: true });
+    expect(result.entries).toHaveLength(1);
+  });
+});
+
+describe.runIf(onWindows)('FallbackEnumerator', () => {
+  const empty: ListResult = { entries: [], entryErrors: 0 };
+  const failing = (code: number, stage: 'open' | 'read', calls: string[], label: string): Enumerator => ({
+    list: (dir) => {
+      calls.push(label);
+      throw new FolderListError('list', dir, code, stage);
+    },
+  });
+  const working = (calls: string[], label: string): Enumerator => ({
+    list: () => {
+      calls.push(label);
+      return empty;
+    },
+  });
+
+  it.each([1, 50, 87, 124])('moves on after error %i and keeps the reader that worked', (code) => {
+    const calls: string[] = [];
+    const reader = new FallbackEnumerator(
+      failing(code, 'read', calls, 'first'),
+      () => failing(code, 'read', calls, 'second'),
+      () => working(calls, 'third'),
+    );
+    expect(reader.list('a')).toBe(empty);
+    expect(reader.list('b')).toBe(empty);
+    expect(calls).toEqual(['first', 'second', 'third', 'third']);
+  });
+
+  it.each([
+    ['access is denied', 5, 'read' as const],
+    ['the folder cannot be opened', 50, 'open' as const],
+  ])('does not switch when %s', (_label, code, stage) => {
+    const calls: string[] = [];
+    const reader = new FallbackEnumerator(failing(code, stage, calls, 'first'), () => working(calls, 'second'));
+    expect(() => reader.list('a')).toThrow(FolderListError);
+    expect(calls).toEqual(['first']);
   });
 });

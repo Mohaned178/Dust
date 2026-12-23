@@ -7,10 +7,24 @@ const END_OF_FILE: usize = 40;
 const ALLOCATION_SIZE: usize = 48;
 const FILE_ATTRIBUTES: usize = 56;
 const FILE_NAME_LENGTH: usize = 60;
+/// The size of the extended attributes. For a reparse point it holds the tag instead.
+const EA_SIZE: usize = 64;
 const FILE_NAME: usize = 68;
 
 const ATTRIBUTE_DIRECTORY: u32 = 0x10;
 const ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+/// OFFLINE, RECALL_ON_OPEN and RECALL_ON_DATA_ACCESS: the content may be somewhere else.
+const ATTRIBUTES_RECALL: u32 = 0x1000 | 0x4_0000 | 0x40_0000;
+
+// Windows marks more than links with a "reparse tag": files of a cloud service
+// and deduplicated files have one too, and those are real. The same rules as
+// core/src/scanner/reparse.ts.
+
+/// Set when the entry is only another name for something else: links, junctions, mounts.
+const NAME_SURROGATE: u32 = 0x2000_0000;
+/// IO_REPARSE_TAG_CLOUD and its fifteen variants, which differ in one digit.
+const CLOUD_TAG: u32 = 0x9000_001a;
+const CLOUD_TAG_MASK: u32 = 0xffff_0fff;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -26,6 +40,33 @@ pub struct Entry {
     pub allocated: u64,
     /// Last write time in Windows ticks (100 ns since 1601).
     pub modified: u64,
+    /// Another program looks after it, so deleting it can delete it on other devices as well.
+    pub managed: bool,
+}
+
+/// A tag that could not be read (0) counts as a link: nothing is followed.
+fn is_link_tag(tag: u32) -> bool {
+    tag == 0 || tag & NAME_SURROGATE != 0
+}
+
+fn is_cloud_tag(tag: u32) -> bool {
+    tag & CLOUD_TAG_MASK == CLOUD_TAG
+}
+
+/// For an entry with the reparse attribute. For a folder any tag of a real
+/// folder counts; for a file only a cloud tag, since deduplicated files are
+/// ordinary files.
+fn is_managed_entry(tag: u32, is_folder: bool) -> bool {
+    if is_folder {
+        !is_link_tag(tag)
+    } else {
+        is_cloud_tag(tag)
+    }
+}
+
+/// The file has a size, but its content is not on this disk.
+fn is_content_elsewhere(attributes: u32, allocated: u64) -> bool {
+    allocated == 0 && attributes & ATTRIBUTES_RECALL != 0
 }
 
 /// Walks the records of one page.
@@ -80,18 +121,30 @@ impl<'a> Entries<'a> {
         name.extend(raw.as_chunks::<2>().0.iter().map(|unit| u16::from_le_bytes(*unit)));
 
         let attributes = u32_at(page, offset + FILE_ATTRIBUTES)?;
-        let kind = if attributes & ATTRIBUTE_REPARSE_POINT != 0 {
+        let tag = if attributes & ATTRIBUTE_REPARSE_POINT != 0 {
+            Some(u32_at(page, offset + EA_SIZE)?)
+        } else {
+            None
+        };
+        let is_folder = attributes & ATTRIBUTE_DIRECTORY != 0;
+        let kind = if tag.is_some_and(is_link_tag) {
             Kind::Link
-        } else if attributes & ATTRIBUTE_DIRECTORY != 0 {
+        } else if is_folder {
             Kind::Dir
         } else {
             Kind::File
         };
+        let mut size = u64_at(page, offset + END_OF_FILE)?;
+        let allocated = u64_at(page, offset + ALLOCATION_SIZE)?;
+        if kind == Kind::File && is_content_elsewhere(attributes, allocated) {
+            size = 0;
+        }
         let entry = Entry {
             kind,
-            size: u64_at(page, offset + END_OF_FILE)?,
-            allocated: u64_at(page, offset + ALLOCATION_SIZE)?,
+            size,
+            allocated,
             modified: u64_at(page, offset + LAST_WRITE_TIME)?,
+            managed: tag.is_some_and(|tag| is_managed_entry(tag, is_folder)),
         };
 
         // The step is unsigned and never zero here, so the walk always moves
@@ -124,6 +177,13 @@ pub mod tests {
         while !out.len().is_multiple_of(8) {
             out.push(0);
         }
+        out
+    }
+
+    /// A record of a reparse point, which carries its tag.
+    pub fn tagged(name: &str, attributes: u32, tag: u32, size: u64, allocated: u64) -> Vec<u8> {
+        let mut out = record(&utf16(name), attributes | ATTRIBUTE_REPARSE_POINT, size, allocated, 1);
+        out[EA_SIZE..EA_SIZE + 4].copy_from_slice(&tag.to_le_bytes());
         out
     }
 
@@ -174,12 +234,56 @@ pub mod tests {
                 kind: Kind::File,
                 size: 5_000_000_000,
                 allocated: 5_000_003_584,
-                modified: 42
+                modified: 42,
+                managed: false
             }
         );
         assert_eq!(entries[1].1.kind, Kind::Dir);
         assert_eq!(entries[2].1.kind, Kind::Link);
         assert_eq!(entries[3].0, lone_surrogate);
+    }
+
+    #[test]
+    fn tells_links_from_real_entries_by_their_tag() {
+        let page = page(&[
+            tagged("junction", 0x10, 0xa000_0003, 0, 0),
+            tagged("symlink", 0x20, 0xa000_000c, 0, 0),
+            tagged("cloud folder", 0x10, 0x9000_701a, 0, 0),
+            tagged("cloud file", 0x20, 0x9000_701a, 9, 4096),
+            tagged("dedup", 0x20, 0x8000_0013, 9, 4096),
+            tagged("unknown", 0x10, 0, 0, 0),
+            record(&utf16("plain"), 0x10, 0, 0, 1),
+        ]);
+        let (entries, malformed) = collect(&page);
+        assert!(!malformed);
+        assert_eq!(
+            entries
+                .iter()
+                .map(|(_, entry)| (entry.kind, entry.managed))
+                .collect::<Vec<_>>(),
+            [
+                (Kind::Link, false),
+                (Kind::Link, false),
+                (Kind::Dir, true),
+                (Kind::File, true),
+                (Kind::File, false),
+                (Kind::Link, false),
+                (Kind::Dir, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn gives_no_size_to_content_that_is_elsewhere() {
+        let page = page(&[
+            tagged("offline", 0x1000, 0x9000_001a, 9, 0),
+            record(&utf16("recall on open"), 0x4_0000, 9, 0, 1),
+            record(&utf16("recall on access"), 0x40_0000, 9, 0, 1),
+            record(&utf16("here"), 0x40_0000, 9, 4096, 1),
+            record(&utf16("small"), 0x20, 9, 0, 1),
+        ]);
+        let sizes: Vec<_> = collect(&page).0.iter().map(|(_, entry)| entry.size).collect();
+        assert_eq!(sizes, [0, 0, 0, 9, 9]);
     }
 
     #[test]

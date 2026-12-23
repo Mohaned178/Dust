@@ -67,7 +67,9 @@ function refused(index: number, code: CleanRefusal): MachineItemResult {
 }
 
 function toResult(index: number, item: ItemResult): MachineItemResult {
-  const code = (item.errors[0]?.code ?? '')
+  // Only one code is sent back, and why something was left alone matters more than what else failed.
+  const first = item.errors.find((error) => error.code === 'MANAGED') ?? item.errors[0];
+  const code = (first?.code ?? '')
     .toUpperCase()
     .replace(/[^A-Z0-9_-]/g, '-')
     .slice(0, 40);

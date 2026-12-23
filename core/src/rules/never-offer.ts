@@ -1,4 +1,5 @@
 import { join, normalize } from 'node:path';
+import { dropManaged } from './managed';
 import type { RuleEnv } from './paths';
 import type { Rule } from './types';
 
@@ -152,9 +153,14 @@ export function isNeverOffered(path: string, env: RuleEnv): boolean {
 /** node_modules has its own rules about where projects may live (a project in Downloads is still a project). */
 export function dropNeverOffered(rule: Rule, env: RuleEnv): Rule {
   // Large files are chosen by the user, also in Downloads. That rule decides by itself where it may look.
-  if (rule.category === 'npm-projects' || rule.category === 'large-files') return rule;
+  const anywhere = rule.category === 'npm-projects' || rule.category === 'large-files';
   return {
     ...rule,
-    match: async (ctx) => (await rule.match(ctx)).filter((match) => !isNeverOffered(match.path, env)),
+    match: async (ctx) => {
+      const found = await rule.match(ctx);
+      // Emptying the Recycle Bin deletes nothing anywhere else: what is in it has left its folder already.
+      const matches = rule.action.kind === 'empty-recycle-bin' ? found : dropManaged(found, ctx.markers);
+      return anywhere ? matches : matches.filter((match) => !isNeverOffered(match.path, env));
+    },
   };
 }

@@ -5,11 +5,16 @@ import type { Entry } from '../model/types';
 export interface ListResult {
   entries: Entry[];
   entryErrors: number;
+  /** The listing broke off, so some entries are missing. */
+  partial?: boolean;
 }
 
 export interface Enumerator {
-  list(dir: string): ListResult;
+  /** Throws when the folder cannot be listed at all. The scan root may be a link; no other folder is followed. */
+  list(dir: string, isRoot?: boolean): ListResult;
 }
+
+// Node cannot see reparse tags, so here every entry that looks like a link is one and nothing is marked as managed.
 
 export class NodeFsEnumerator implements Enumerator {
   list(dir: string): ListResult {

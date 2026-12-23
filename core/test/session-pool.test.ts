@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ScanSession } from '../src/scanner/session';
+import { ScanSession, ScanUnreadableError } from '../src/scanner/session';
 import { NodeFsEnumerator } from '../src/scanner/enumerator';
 import { createPlatformEnumerator } from '../src/scanner/win-enumerator';
 import { Fixture } from './fixtures';
@@ -41,6 +41,32 @@ describe('ScanSession with the worker pool', () => {
       expect((await session.start()).filesScanned).toBe(1);
     }
   }, 60_000);
+
+  it('rejects when the pool cannot list the root', async () => {
+    const root = resolve(fixture.root, 'missing');
+    const session = new ScanSession({ root, native: false, pool: poolOptions });
+    await expect(session.start()).rejects.toBeInstanceOf(ScanUnreadableError);
+  }, 30_000);
+
+  it('rejects when every worker dies before reading the root', async () => {
+    const pool = { ...poolOptions, workerPath: fixture.file('broken-worker.mjs', 'process.exit(1);'), execArgv: [] };
+    const session = new ScanSession({ root: fixture.root, native: false, pool });
+    await expect(session.start()).rejects.toBeInstanceOf(ScanUnreadableError);
+  }, 30_000);
+
+  it.runIf(process.platform === 'win32')(
+    'follows a root that is a link',
+    async () => {
+      fixture.file('real/a.txt', 'aaaaa');
+      fixture.link('linked', resolve(fixture.root, 'real'));
+      const root = resolve(fixture.root, 'linked');
+
+      const result = await new ScanSession({ root, native: false, pool: poolOptions }).start();
+
+      expect(result).toMatchObject({ status: 'complete', filesScanned: 1, bytesSeen: 5 });
+    },
+    30_000,
+  );
 
   it('uses the legacy path when an enumerator is injected', async () => {
     fixture.file('a.txt', 'aaaaa');

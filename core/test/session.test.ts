@@ -2,7 +2,7 @@ import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AggregateTree } from '../src/model/tree';
 import type { Enumerator } from '../src/scanner/enumerator';
-import { ScanSession } from '../src/scanner/session';
+import { ScanSession, ScanUnreadableError } from '../src/scanner/session';
 import { Fixture } from './fixtures';
 
 describe('ScanSession', () => {
@@ -73,6 +73,42 @@ describe('ScanSession', () => {
       onProgress: (u) => updates.push(u.currentPath),
     }).start();
     expect(updates.length).toBeGreaterThan(0);
+  });
+
+  it('rejects when the root cannot be listed', async () => {
+    const root = join(fixture.root, 'missing');
+    const scan = new ScanSession({ root, pool: false }).start();
+
+    await expect(scan).rejects.toBeInstanceOf(ScanUnreadableError);
+    await expect(new ScanSession({ root, pool: false }).start()).rejects.toMatchObject({
+      name: 'ScanUnreadableError',
+      root,
+      message: `${root} could not be read`,
+    });
+  });
+
+  it('completes when only folders below the root cannot be listed', async () => {
+    const enumerator: Enumerator = {
+      list: (_dir, isRoot) => {
+        if (!isRoot) throw new Error('access denied');
+        return { entries: [{ name: 'locked', kind: 'dir', size: 0, mtimeMs: 0 }], entryErrors: 0 };
+      },
+    };
+    const result = await new ScanSession({ root: 'F:\\synthetic', enumerator }).start();
+
+    expect(result).toMatchObject({ status: 'complete', errors: 1 });
+  });
+
+  it('resolves as cancelled when the root also cannot be listed', async () => {
+    const enumerator: Enumerator = {
+      list: () => {
+        session.cancel();
+        throw new Error('access denied');
+      },
+    };
+    const session = new ScanSession({ root: 'F:\\synthetic', enumerator });
+
+    expect((await session.start()).status).toBe('cancelled');
   });
 
   it('fills a caller-provided tree and returns it', async () => {

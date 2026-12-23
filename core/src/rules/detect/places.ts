@@ -2,6 +2,7 @@ import { basename, dirname, join } from 'node:path';
 import { canonicalizePath } from '../../cleaner/guard';
 import { personalFolders } from '../../system/known-folders';
 import type { RuleContext } from '../types';
+import { createManagedCheck } from '../managed';
 import { isProtectedPlace } from '../never-offer';
 import type { RuleEnv } from '../paths';
 
@@ -9,7 +10,7 @@ import type { RuleEnv } from '../paths';
  * Where a folder is decides how much its name counts.
  * data: meant for programs' own data, so a folder called "cache" there is a hint. Everywhere else only structure counts.
  * program: an installed program's own folder, reported but never offered.
- * closed: Windows, personal folders, Temp and other places that are not looked at here.
+ * closed: Windows, personal folders, Temp, cloud folders and other places that are not looked at here.
  */
 export type Place = 'data' | 'other' | 'program' | 'closed';
 
@@ -26,6 +27,7 @@ const key = (path: string): string => canonicalizePath(path).toLowerCase();
 
 export function createPlaces(ctx: RuleContext, env: RuleEnv, personal: readonly string[] = personalFolders()): Places {
   const fixed = new Map<string, Place>();
+  const managed = createManagedCheck(ctx.markers);
   const rootKey = key(ctx.root);
   const set = (path: string, place: Place): void => {
     if (path.trim().length > 0) fixed.set(key(path), place);
@@ -60,7 +62,7 @@ export function createPlaces(ctx: RuleContext, env: RuleEnv, personal: readonly 
 
   return {
     below(path, name, parent) {
-      if (parent === 'closed' || isProtectedPlace(path, env)) return 'closed';
+      if (parent === 'closed' || isProtectedPlace(path, env) || managed.isManaged(path)) return 'closed';
       const own = fixed.get(path.toLowerCase());
       if (own === 'closed') return own;
       if (parent === 'program') return 'program';

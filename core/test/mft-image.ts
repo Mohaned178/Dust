@@ -29,6 +29,14 @@ export interface RecordSpec {
   sparseAllocated?: number;
   mtimeMs?: number;
   reparse?: boolean;
+  /** The tag in $REPARSE_POINT. Without it the value is all zeros, which reads as a link. */
+  reparseTag?: number;
+  /** $REPARSE_POINT kept outside the record. */
+  reparseNonResident?: boolean;
+  /** More file attributes for $STANDARD_INFORMATION. */
+  attributes?: number;
+  /** Adds the named stream that holds a compressed system file, with this allocation. */
+  wofAllocated?: number;
   baseRecord?: number;
   torn?: boolean;
 }
@@ -74,11 +82,32 @@ function attribute(type: number, body: Buffer, nonResident = false): Buffer {
   return out;
 }
 
-function standardInformation(mtimeMs: number, reparse: boolean): Buffer {
+function reparsePoint(spec: RecordSpec): Buffer {
+  if (spec.reparseNonResident) return attribute(0xc0, Buffer.alloc(0x48), true);
+  const value = Buffer.alloc(8);
+  value.writeUInt32LE(spec.reparseTag ?? 0, 0);
+  return attribute(0xc0, value);
+}
+
+function wofStream(allocated: number, run: Buffer): Buffer {
+  const name = Buffer.from('WofCompressedData', 'utf16le');
+  const runlistOffset = 0x40 + Math.ceil(name.length / 8) * 8;
+  const body = Buffer.alloc(runlistOffset + run.length + 1);
+  body[0x09] = name.length / 2;
+  body.writeUInt16LE(0x40, 0x0a);
+  body.writeUInt16LE(runlistOffset, 0x20);
+  body.writeBigUInt64LE(BigInt(allocated), 0x28);
+  body.writeBigUInt64LE(BigInt(allocated), 0x30);
+  name.copy(body, 0x40);
+  run.copy(body, runlistOffset);
+  return attribute(0x80, body, true);
+}
+
+function standardInformation(mtimeMs: number, reparse: boolean, attributes = 0): Buffer {
   const value = Buffer.alloc(0x48);
   value.writeBigUInt64LE(fileTime(mtimeMs), 0);
   value.writeBigUInt64LE(fileTime(mtimeMs), 8);
-  value.writeUInt32LE(reparse ? 0x400 : 0x20, 0x20);
+  value.writeUInt32LE((reparse ? 0x400 : 0x20) | attributes, 0x20);
   return attribute(0x10, value);
 }
 
@@ -177,7 +206,8 @@ export function buildImage(options: ImageOptions): Buffer {
   );
   for (const spec of specs.values()) {
     const attrs: Buffer[] = [];
-    if (spec.baseRecord === undefined) attrs.push(standardInformation(spec.mtimeMs ?? 0, spec.reparse ?? false));
+    if (spec.baseRecord === undefined)
+      attrs.push(standardInformation(spec.mtimeMs ?? 0, spec.reparse ?? false, spec.attributes));
     for (const name of spec.names ?? []) attrs.push(fileName(name, seqOf));
     if (!spec.dir && spec.size !== undefined) {
       if (spec.resident) {
@@ -189,7 +219,12 @@ export function buildImage(options: ImageOptions): Buffer {
         nextDataLcn += clusters;
       }
     }
-    if (spec.reparse) attrs.push(attribute(0xc0, Buffer.alloc(8)));
+    if (spec.wofAllocated !== undefined) {
+      const clusters = Math.max(1, spec.wofAllocated / CLUSTER);
+      attrs.push(wofStream(spec.wofAllocated, runEntry(clusters, nextDataLcn)));
+      nextDataLcn += clusters;
+    }
+    if (spec.reparse || spec.reparseTag !== undefined) attrs.push(reparsePoint(spec));
     records.set(spec.index, record(spec, attrs));
   }
 

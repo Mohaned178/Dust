@@ -337,5 +337,25 @@ describe('ScanCoordinator failure handling', () => {
     expect(result.rootRecord.partial).toBe(true);
     expect(result.rootRecord.errorCount).toBeGreaterThan(0);
     expect(h.folders.some((r) => r.path === ROOT)).toBe(false);
+    expect(result.rootUnreadable).toBe(true);
   }, 5_000);
+
+  it.each([
+    ['the root cannot be listed', true],
+    ['only a folder below the root cannot be listed', false],
+  ])(
+    'says whether the root was read when %s',
+    async (_label, rootFails) => {
+      const h = makeHarness(1);
+      const run = h.coordinator.run();
+      h.transports[0]!.emit({ type: 'ready' });
+      const failed = { errorCount: 1, partial: true, unreadable: true };
+      const dirOpens = rootFails
+        ? [open(ROOT, true, [], failed)]
+        : [open(join(ROOT, 'a'), false, [], failed), open(ROOT, true, [join(ROOT, 'a')])];
+      h.transports[0]!.emit({ type: 'batch', batch: { dirOpens, markers: [], submits: [], progress: null } });
+      expect((await run).rootUnreadable).toBe(rootFails);
+    },
+    5_000,
+  );
 });

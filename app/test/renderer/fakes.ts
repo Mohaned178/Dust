@@ -618,6 +618,8 @@ export function makeApi(overrides: Partial<DustApi> = {}): DustApi {
         categories: state.categories,
         contributors: topContributors(state.rows),
         notes: [],
+        unreadable: 0,
+        unchecked: [],
       };
     },
     getFolderChildren: async (root, path, options) => folderChildren(makeResultsState({ root }).rows, path, options),

@@ -164,6 +164,29 @@ describe('scanTree', () => {
     expect(stats.rootRecord.partial).toBe(true);
   });
 
+  it('reports a managed folder once and follows a link only at the root', () => {
+    const calls: Array<[string, boolean | undefined]> = [];
+    const emitted: Marker[] = [];
+    const cloud = join(fixture.root, 'Cloud');
+    const enumerator: Enumerator = {
+      list: (dir, isRoot) => {
+        calls.push([dir, isRoot]);
+        return dir === fixture.root
+          ? { entries: [{ name: 'Cloud', kind: 'dir', size: 0, mtimeMs: 0, managed: true }], entryErrors: 0 }
+          : { entries: [{ name: 'a', kind: 'file', size: 1, mtimeMs: 1, managed: true }], entryErrors: 0 };
+      },
+    };
+    const stats = run(fixture.root, { enumerator, onMarker: (marker) => emitted.push(marker) });
+
+    expect(stats.markers).toEqual([{ kind: 'managed-folder', path: cloud }]);
+    expect(emitted).toEqual(stats.markers);
+    expect(stats.rootUnreadable).toBe(false);
+    expect(calls).toEqual([
+      [fixture.root, true],
+      [cloud, false],
+    ]);
+  });
+
   it('emits progress updates every N entries', () => {
     fixture.file('a.txt', 'aa');
     fixture.file('b.txt', 'bbb');

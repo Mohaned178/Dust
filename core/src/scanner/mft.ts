@@ -6,6 +6,7 @@ import type { ExclusionMatcher } from './exclusions';
 import { clusterAllocation, fileTimePartsToUnixMs } from './filetime';
 import { isNotableName, LARGE_FILE_MIN_BYTES, NOTABLE_MIN_BYTES, NotableFileList } from './notable-files';
 import { projectFileKind } from './project-files';
+import { isContentElsewhere, isLinkTag, isManagedEntry } from './reparse';
 
 // Reads an NTFS volume's Master File Table directly and rebuilds the same
 // FolderRecords and markers the directory walker produces. One sequential pass
@@ -13,8 +14,9 @@ import { projectFileKind } from './project-files';
 // what makes a cold HDD scan seek-bound. Raw volume access needs
 // administrator rights; callers fall back to the walker on MftUnavailableError.
 //
-// The output deliberately mirrors the walker's semantics: reparse points
-// (files and folders) count as links and are not descended, excluded names
+// The output deliberately mirrors the walker's semantics: reparse points whose
+// tag makes them links are not descended, other tagged entries are real (see
+// reparse.ts), files whose content is elsewhere take no bytes, excluded names
 // are skipped entirely, every hard link is counted under each parent (as a
 // directory listing would), and NTFS metafiles ($MFT, $Extend, ...) are not
 // listed because FindFirstFile never returns them.
@@ -85,6 +87,9 @@ const ATTR_FLAG_COMPRESSED = 0x0001;
 const ATTR_FLAG_SPARSE = 0x8000;
 const FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
 const NAMESPACE_DOS = 2;
+// Windows' own compressed system files. Their bytes on disk are in a named stream.
+const WOF_TAG = 0x8000_0017;
+const WOF_STREAM = Buffer.from('WofCompressedData', 'utf16le');
 const RECORD_IN_USE = 0x01;
 const RECORD_IS_DIRECTORY = 0x02;
 const FILE_SIGNATURE = 0x454c_4946; // "FILE"
@@ -98,6 +103,10 @@ const CACHEDIR_TAG = 32;
 const NOTABLE_NAME = 64;
 const PROJECT_FILE = 128;
 const NAMED_FILE = PACKAGE_JSON | CACHEDIR_TAG | NOTABLE_NAME | PROJECT_FILE;
+// Facts about a record that are only needed until resolveReparse. REPARSE means "link" after it.
+const HAS_REPARSE = 256;
+const RECALL = 512;
+const NONRESIDENT_DATA = 1024;
 
 const DIR_UNKNOWN = 0;
 const DIR_VALID = 1;
@@ -328,7 +337,7 @@ interface ExtraLink {
 }
 
 class MftTable {
-  readonly flags: Uint8Array;
+  readonly flags: Uint16Array;
   readonly seq: Uint16Array;
   readonly parent: Uint32Array;
   readonly parentSeq: Uint16Array;
@@ -337,13 +346,18 @@ class MftTable {
   readonly mtime: Float64Array;
   readonly names: (string | undefined)[];
   readonly extraLinks: ExtraLink[] = [];
+  // Few records have these, so they are not arrays over the whole table.
+  private readonly reparseTags = new Map<number, number>();
+  private readonly wofAllocations = new Map<number, number>();
+  /** Records that another program looks after. */
+  readonly managed = new Set<number>();
   torn = 0;
 
   constructor(
     readonly count: number,
     private readonly exclusions: ExclusionMatcher,
   ) {
-    this.flags = new Uint8Array(count);
+    this.flags = new Uint16Array(count);
     this.seq = new Uint16Array(count);
     this.parent = new Uint32Array(count).fill(NO_PARENT);
     this.parentSeq = new Uint16Array(count);
@@ -386,7 +400,10 @@ class MftTable {
         const value = cursor + buffer.readUInt16LE(cursor + 0x14);
         if (buffer.readUInt32LE(cursor + 0x10) >= 0x24) {
           this.mtime[base] = fileTimePartsToUnixMs(buffer.readUInt32LE(value + 8), buffer.readUInt32LE(value + 12));
-          if ((buffer.readUInt32LE(value + 0x20) & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) this.flags[base] |= REPARSE;
+          const attributes = buffer.readUInt32LE(value + 0x20);
+          if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0) this.flags[base] |= HAS_REPARSE;
+          // Whether the content really is elsewhere also depends on $DATA, which comes later.
+          if (isContentElsewhere(attributes, 0)) this.flags[base] |= RECALL;
         }
       } else if (type === ATTR_FILE_NAME && !nonResident) {
         const value = cursor + buffer.readUInt16LE(cursor + 0x14);
@@ -403,16 +420,53 @@ class MftTable {
           this.alloc[base] = 0;
         } else if (readU64(buffer, cursor + 0x10) === 0) {
           const packed = (buffer.readUInt16LE(cursor + 0x0c) & (ATTR_FLAG_COMPRESSED | ATTR_FLAG_SPARSE)) !== 0;
+          this.flags[base] |= NONRESIDENT_DATA;
           this.size[base] = readU64(buffer, cursor + 0x30);
           this.alloc[base] = packed && length >= 0x48 ? readU64(buffer, cursor + 0x40) : readU64(buffer, cursor + 0x28);
         }
+      } else if (type === ATTR_DATA && buffer[cursor + 9] === WOF_STREAM.length / 2) {
+        this.readWofStream(buffer, cursor, base, nonResident);
       } else if (type === ATTR_REPARSE_POINT) {
-        this.flags[base] |= REPARSE;
+        this.flags[base] |= HAS_REPARSE;
+        // The value starts with the tag. A tag kept outside the record stays unknown.
+        if (!nonResident) {
+          this.reparseTags.set(base, buffer.readUInt32LE(cursor + buffer.readUInt16LE(cursor + 0x14)));
+        }
       }
       cursor += length;
     }
     // The size comes after the name, or in another record, so a name dropped by addName is put back here.
     if (firstName !== undefined && (spread || this.size[base]! >= LARGE_FILE_MIN_BYTES)) this.names[base] = firstName;
+  }
+
+  private readWofStream(buffer: Buffer, cursor: number, base: number, nonResident: boolean): void {
+    const name = cursor + buffer.readUInt16LE(cursor + 0x0a);
+    if (buffer.compare(WOF_STREAM, 0, WOF_STREAM.length, name, name + WOF_STREAM.length) !== 0) return;
+    if (!nonResident) this.wofAllocations.set(base, 0);
+    else if (readU64(buffer, cursor + 0x10) === 0) this.wofAllocations.set(base, readU64(buffer, cursor + 0x28));
+  }
+
+  /**
+   * Decides what the reparse entries are and which files take no bytes. Run once the whole table is read, because
+   * the attributes of one file can be spread over several records.
+   */
+  resolveReparse(): void {
+    const { flags } = this;
+    for (let record = FIRST_USER_RECORD; record < this.count; record += 1) {
+      if ((flags[record]! & (HAS_REPARSE | RECALL)) === 0) continue;
+      if ((flags[record]! & HAS_REPARSE) !== 0) {
+        const tag = this.reparseTags.get(record) ?? 0;
+        if (isLinkTag(tag)) {
+          flags[record] |= REPARSE;
+          continue;
+        }
+        if (isManagedEntry(tag, (flags[record]! & IS_DIR) !== 0)) this.managed.add(record);
+        if (tag === WOF_TAG) this.alloc[record] = this.wofAllocations.get(record) ?? this.alloc[record]!;
+      }
+      // A resident file also has no allocation, but its content is here.
+      const nonResidentEmpty = (flags[record]! & NONRESIDENT_DATA) !== 0 && this.alloc[record] === 0;
+      if ((flags[record]! & RECALL) !== 0 && nonResidentEmpty) this.size[record] = 0;
+    }
   }
 
   private addName(record: number, parent: number, parentSeq: number, name: string): void {
@@ -535,7 +589,8 @@ function buildTree(
   options: MftScanOptions,
   report: (path: string, force?: boolean) => void,
 ): MftScanResult {
-  const { count, flags, parent, parentSeq, seq, names } = table;
+  table.resolveReparse();
+  const { count, flags, parent, parentSeq, seq, names, managed } = table;
   const markers: Marker[] = [];
   const notable = new NotableFileList();
   const emitMarker = (marker: Marker): void => {
@@ -622,6 +677,13 @@ function buildTree(
   let filesScanned = 0;
   let bytesSeen = 0;
 
+  const managedReported = new Set<number>();
+  const emitManaged = (dir: number): void => {
+    if (managedReported.has(dir)) return;
+    managedReported.add(dir);
+    emitMarker({ kind: 'managed-folder', path: paths[dir]! });
+  };
+
   const addEntry = (record: number, up: number, upSeq: number, name: string | undefined, linkFlags: number): void => {
     if (!parentLinkValid(up, upSeq) || (linkFlags & EXCLUDED) !== 0) return;
     const recordFlags = flags[record]!;
@@ -631,6 +693,7 @@ function buildTree(
         const lower = names[record]!.toLowerCase();
         if (lower === 'node_modules' && !inNodeModules[up]) emitMarker({ kind: 'node-modules', path: paths[record]! });
         if (lower === '.git') emitMarker({ kind: 'git-dir', path: paths[record]! });
+        if (managed.has(record)) emitManaged(record);
       } else if ((recordFlags & REPARSE) !== 0 && record >= FIRST_USER_RECORD) {
         const path = paths[up]!.endsWith(sep) ? paths[up]! + names[record]! : paths[up]! + sep + names[record]!;
         if (!exclusions.path?.(path)) linkCount[up] += 1;
@@ -645,6 +708,7 @@ function buildTree(
       linkCount[up] += 1;
       return;
     }
+    if (managed.has(record)) emitManaged(up);
     const size = table.size[record]!;
     fileCount[up] += 1;
     bytes[up] += size;

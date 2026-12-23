@@ -50,6 +50,8 @@ export interface RuleContext {
   probe: FsProbe;
   projects?: ProjectRecord[];
   installs?: InstalledAppsSnapshot;
+  /** A rule calls this when it could not look, so that "nothing found" is not read as "nothing there". */
+  unchecked?: (ruleId: string) => void;
 }
 
 export interface Rule {

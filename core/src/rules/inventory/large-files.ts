@@ -4,6 +4,7 @@ import { personalFolders } from '../../system/known-folders';
 import { LARGE_FILE_MIN_BYTES } from '../../scanner/notable-files';
 import { createPlaces, placeOf } from '../detect/places';
 import type { CacheFinding } from '../findings';
+import { createManagedCheck, projectFolders } from '../managed';
 import { isGameData, isSyncedName, syncedFolders } from '../never-offer';
 import type { RuleEnv } from '../paths';
 import { ruleRecovery } from '../recovery';
@@ -82,17 +83,17 @@ export function largeFilesRule(env: RuleEnv, options: LargeFileOptions = {}): Ru
       ].map(key);
       const places = createPlaces(ctx, env, known);
       const isPartOfProgram = createProgramCheck(ctx.probe, ctx.root);
-      const projects = ctx.markers
-        .filter((marker) => marker.kind !== 'cachedir-tag')
-        .map((marker) => dirname(marker.path));
-      const inProject = projects.filter((path) => !places.holdsData(path)).map(key);
+      const managed = createManagedCheck(ctx.markers);
+      const inProject = projectFolders(ctx.markers)
+        .filter((path) => !places.holdsData(path))
+        .map(key);
 
       const matches: RuleMatch[] = [];
       for (const { path } of files) {
         if (matches.length >= LIMIT) break;
         const target = key(path);
         const folders = dirname(target).split('\\');
-        if (VIRTUAL_DISK.test(target) || isGameData(path)) continue;
+        if (VIRTUAL_DISK.test(target) || isGameData(path) || managed.isManaged(path)) continue;
         if (folders.some((name) => name.startsWith('.') || name === 'node_modules' || isSyncedName(name))) continue;
         if (synced.some((folder) => isInside(target, folder))) continue;
         if (!personal.some((folder) => isInside(target, folder))) {
@@ -120,8 +121,9 @@ const OLD_WINDOWS = /^(windows\.old(\.\d+)?|\$windows\.~(bt|ws))$/i;
 /** Large things that a person should know about, but that Dust must not delete. Shown as information. */
 export function findSpaceNotes(ctx: RuleContext, minBytes = LARGE_FILE_MIN_BYTES): CacheFinding[] {
   const notes: CacheFinding[] = [];
+  const managed = createManagedCheck(ctx.markers);
   for (const { path, size } of ctx.notableFiles ?? []) {
-    if (size < minBytes || !VIRTUAL_DISK.test(path)) continue;
+    if (size < minBytes || !VIRTUAL_DISK.test(path) || managed.isManaged(path)) continue;
     const seen = sizeOnDisk(ctx.probe, path);
     if (seen === null || seen.bytes < minBytes) continue;
     notes.push({
@@ -138,6 +140,7 @@ export function findSpaceNotes(ctx: RuleContext, minBytes = LARGE_FILE_MIN_BYTES
   if (root !== undefined && dirname(root.path) === root.path) {
     for (const node of ctx.tree.children(root.path)) {
       if (node.bytes < minBytes || !OLD_WINDOWS.test(basename(node.path))) continue;
+      if (managed.isManaged(node.path) || managed.holdsManaged(node.path)) continue;
       notes.push({
         path: node.path,
         bytes: node.bytes,

@@ -187,7 +187,11 @@ export function ScanView({ root, runId, usedBytes }: ScanViewProps) {
         <Card>
           <ErrorState
             title="The scan did not finish"
-            description={outcome.message}
+            description={
+              outcome.reason === 'unreadable'
+                ? `Dust could not read ${root.replace(/\\$/, '')}. Nothing was changed.`
+                : outcome.message
+            }
             onRetry={() => void scan.start({ root, usedBytes })}
           />
         </Card>

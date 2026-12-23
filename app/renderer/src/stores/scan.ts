@@ -1,7 +1,8 @@
 import { create } from 'zustand';
 import type { CategorySummaryRow, FoundPayload, ScanProgressPayload } from '../../../src/shared/ipc';
 
-export type ScanOutcome = { type: 'finished'; status: 'complete' | 'cancelled' } | { type: 'failed'; message: string };
+export type ScanOutcome =
+  { type: 'finished'; status: 'complete' | 'cancelled' } | { type: 'failed'; message: string; reason?: 'unreadable' };
 
 /** Everything one scan run has reported. The store is the record, so a screen that mounts late still sees all of it. */
 export interface ScanRun {

@@ -203,6 +203,10 @@ export interface ResultsSummaryState extends ResultsCategoriesState {
   contributors: Record<CategoryId, ResultRow[]>;
   /** Large things that Dust shows but never offers. */
   notes: SpaceNote[];
+  /** Folders and files under the drive that the scan could not read, so their sizes are missing. */
+  unreadable: number;
+  /** Ids of the rules that could not look, so what they would offer is missing. Not known for a saved scan. */
+  unchecked: string[];
 }
 
 export interface SpaceNote {
@@ -343,6 +347,8 @@ export type CleanItemReason =
   | 'kept-for-review'
   /** The helper looked again and this is no longer something to clean. */
   | 'no-longer-offered'
+  /** Another program, such as a cloud service, looks after some of it, so that part was not deleted. */
+  | 'managed'
   /** It is protected, or could not be deleted in a safe way. */
   | 'not-safe'
   /** The user pressed Stop before it was finished. What was deleted until then stays deleted. */
@@ -509,7 +515,8 @@ export type ScanEvent =
       reclaimableBytes: number;
       saved: boolean;
     }
-  | { type: 'failed'; runId: string; message: string }
+  /** `unreadable`: the drive itself could not be read, and what was known about it before is kept. */
+  | { type: 'failed'; runId: string; message: string; reason?: 'unreadable' }
   | { type: 'clean-item'; cleanId: string; item: CleanItemResult }
   | { type: 'clean-progress'; cleanId: string; progress: CleanProgressPayload }
   | { type: 'cleaned'; cleanId: string; root: string }

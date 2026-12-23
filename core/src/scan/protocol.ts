@@ -28,6 +28,8 @@ export interface DirOpen {
   errorCount: number;
   newestMtimeMs: number;
   partial: boolean;
+  /** Set when the folder could not be listed at all. */
+  unreadable?: boolean;
   childDirs: string[];
   /** Left out when the folder has none, which is nearly always. */
   notableFiles?: NotableFile[];

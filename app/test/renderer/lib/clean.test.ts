@@ -5,6 +5,7 @@ import {
   cleanFraction,
   isHeld,
   needsAcknowledgement,
+  refusedReasonText,
   resultStatusText,
 } from '../../../renderer/src/lib/clean';
 import type { CleanItemPreview } from '../../../src/shared/ipc';
@@ -69,6 +70,15 @@ describe('what a clean does', () => {
     const item = { ...makeCleanReport().items[0]!, status: 'failed' as const, reason: 'no-longer-offered' as const };
     expect(resultStatusText({ ...item, ruleId: 'duplicate-files' })).toMatch(/no unchanged copy would stay/);
     expect(resultStatusText(item)).toMatch(/nothing here to clean/);
+  });
+
+  it('says why something another program looks after was left', () => {
+    const item = { ...makeCleanReport().items[0]!, reason: 'managed' as const };
+    expect(resultStatusText({ ...item, status: 'failed', deletedBytes: 0, heldBytes: 0 })).toMatch(
+      /^Left alone\..*your other devices/,
+    );
+    expect(resultStatusText({ ...item, status: 'partial' })).toMatch(/^Partly cleaned\..*your other devices/);
+    expect(refusedReasonText('managed')).toMatch(/your other devices/);
   });
 
   it('explains refusals without jargon', () => {

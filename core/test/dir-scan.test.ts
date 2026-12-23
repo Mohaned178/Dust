@@ -190,6 +190,53 @@ describe('scanDirectory', () => {
     ]);
   });
 
+  it('reports a managed child folder and, once, a folder holding managed files', () => {
+    const enumerator = mockEnumerator({
+      [root]: [
+        { name: 'a.docx', kind: 'file', size: 5, mtimeMs: 1, managed: true },
+        { name: 'b.docx', kind: 'file', size: 5, mtimeMs: 1, managed: true },
+        { name: 'Cloud', kind: 'dir', size: 0, mtimeMs: 0, managed: true },
+        { name: 'plain', kind: 'dir', size: 0, mtimeMs: 0 },
+      ],
+    });
+    const result = scanDirectory(root, true, { enumerator, isExcluded: noneExcluded });
+
+    expect(result.markers).toEqual([
+      { kind: 'managed-folder', path: root },
+      { kind: 'managed-folder', path: join(root, 'Cloud') },
+    ]);
+  });
+
+  it('does not count excluded entries as managed', () => {
+    const enumerator = mockEnumerator({
+      [root]: [
+        { name: 'a.docx', kind: 'file', size: 5, mtimeMs: 1, managed: true },
+        { name: 'Cloud', kind: 'dir', size: 0, mtimeMs: 0, managed: true },
+      ],
+    });
+    const result = scanDirectory(root, true, { enumerator, isExcluded: () => true });
+    expect(result.markers).toEqual([]);
+  });
+
+  it('tells a folder that cannot be listed from one that lost part of its listing', () => {
+    const missing = scanDirectory(root, true, { enumerator: mockEnumerator({}), isExcluded: noneExcluded });
+    expect(missing).toMatchObject({ unreadable: true, partial: true, errorCount: 1 });
+
+    const roots: Array<boolean | undefined> = [];
+    const broken = scanDirectory(root, true, {
+      enumerator: {
+        list: (_dir, isRoot) => {
+          roots.push(isRoot);
+          return { entries: [], entryErrors: 1, partial: true };
+        },
+      },
+      isExcluded: noneExcluded,
+      isRoot: true,
+    });
+    expect(broken).toMatchObject({ unreadable: false, partial: true, errorCount: 1 });
+    expect(roots).toEqual([true]);
+  });
+
   it('knows which child names keep mtime tracking', () => {
     expect(isMtimeTrackedChild('node_modules')).toBe(false);
     expect(isMtimeTrackedChild('NODE_MODULES')).toBe(false);

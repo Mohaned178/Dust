@@ -2,6 +2,7 @@ import { createHash, type Hash } from 'node:crypto';
 import { lstatSync, readdirSync, statSync, type Dirent, type Stats } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
+import { createManagedProbe, type ReparseReader } from '../cleaner/managed-live';
 import { isGameData, isSyncedName } from '../rules/never-offer';
 import { signInName } from '../rules/detect/signs';
 import { projectFileKind } from '../scanner/project-files';
@@ -27,6 +28,7 @@ export interface FindHooks {
   /** The ones below replace the file system in tests. */
   lstat?: (path: string) => Stats;
   attributes?: (path: string) => number | null;
+  reparse?: ReparseReader;
   open?: (path: string) => Promise<FileHandle>;
   /** Called after every chunk of a full read. */
   onChunk?: (path: string) => void;
@@ -105,6 +107,8 @@ export async function findDuplicates(
   const attributes = hooks.attributes ?? fileAttributes;
   const openFile = hooks.open ?? ((path: string) => open(path, 'r'));
   const interval = hooks.progressIntervalMs ?? 200;
+  // Cloud folders and files are left out: deleting a copy there deletes it on every device.
+  const managed = createManagedProbe(hooks.reparse);
 
   const excluded = request.excluded.filter((path) => path.length > 0).map(keyOf);
   const isExcluded = (path: string): boolean => {
@@ -131,6 +135,7 @@ export async function findDuplicates(
 
   /** The file as it is now. Null when it must not be read: no plain file, or its content is only in the cloud. */
   const look = (path: string): Stats | null => {
+    if (managed.entry(path)) return null;
     const stat = lstat(path);
     if (!stat.isFile() || (stat.size > 0 && stat.blocks === 0) || isCloudOnly(attributes(path))) return null;
     return stat;
@@ -165,7 +170,7 @@ export async function findDuplicates(
   const walked = new Set<string>();
   const roots = request.folders.map((folder) => resolve(folder));
   for (const root of roots) {
-    if (isBarred(root) || goesThroughLink(root)) continue;
+    if (isBarred(root) || goesThroughLink(root) || managed.within(root)) continue;
     const pending = [root];
     for (let folder = pending.pop(); folder !== undefined && !stopped(); folder = pending.pop()) {
       if (walked.has(keyOf(folder))) continue;
@@ -173,6 +178,8 @@ export async function findDuplicates(
       // A folder that was asked for is looked at, whatever lies in it.
       if (entries === null || (folder !== root && isOwned(entries))) continue;
       walked.add(keyOf(folder));
+      // Tagged folders are links in a listing and are left below. This finds the folder that only holds cloud files.
+      if (managed.holdsCloudFile(folder, entries)) continue;
       for (const entry of entries) {
         if (stopped()) break;
         const path = join(folder, entry.name);
@@ -204,6 +211,7 @@ export async function findDuplicates(
     if (stopped()) break;
     const path = resolve(extra);
     if (isBarred(dirname(path)) || goesThroughLink(dirname(path)) || belongsToSomething(path)) continue;
+    if (managed.within(dirname(path))) continue;
     add(path);
     report();
   }

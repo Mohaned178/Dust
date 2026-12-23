@@ -3,6 +3,7 @@ import type { TreeNode } from '../../model/tree';
 import { matchInstalledApp } from '../../system/installed-apps';
 import type { MatchAbout } from '../about';
 import type { CacheFinding } from '../findings';
+import { createManagedCheck, projectFolders } from '../managed';
 import { isNeverOffered } from '../never-offer';
 import type { RuleEnv } from '../paths';
 import type { CategoryId, RuleContext, RuleMatch } from '../types';
@@ -96,10 +97,9 @@ export async function detectRemovable(
   const places = createPlaces(ctx, env, options.personalFolders);
   const taken = new Set((options.taken ?? []).map((path) => path.toLowerCase()));
   const holdsTaken = parentsOf(taken);
+  const managed = createManagedCheck(ctx.markers);
   const projects = new Set(
-    ctx.markers
-      .filter((marker) => marker.kind !== 'cachedir-tag')
-      .map((marker) => dirname(marker.path))
+    projectFolders(ctx.markers)
       // A stray package.json in the user profile does not make everything in it a project.
       .filter((path) => !places.holdsData(path))
       .map((path) => path.toLowerCase()),
@@ -123,6 +123,7 @@ export async function detectRemovable(
     facts: Omit<MatchAbout, 'kind'>,
     place = path,
   ): void => {
+    if (managed.isManaged(path) || managed.holdsManaged(path)) return;
     const rule = DETECTED_RULES[verdict.kind];
     const match: DetectedMatch = {
       ruleId: rule.id,
@@ -209,6 +210,7 @@ export async function detectRemovable(
     const lower = node.path.toLowerCase();
     if (
       place === 'closed' ||
+      managed.isManaged(node.path) ||
       taken.has(lower) ||
       (node !== start && isKeptFolder(name) && !places.holdsData(node.path)) ||
       isSiteStore(node)
@@ -217,13 +219,15 @@ export async function detectRemovable(
       continue;
     }
     if (node.complete && node.bytes < minBytes) continue;
+    // Never offered or reported as a whole, but what is ordinary in it can still be found.
+    const whole = !managed.holdsManaged(node.path);
 
     if (place === 'program') {
-      if (isCacheName(name) && node.bytes >= minFileBytes) {
+      if (whole && isCacheName(name) && node.bytes >= minFileBytes) {
         inform(node.path, node.bytes, 'A cache inside an installed program. Clear it from the program itself.');
         continue;
       }
-    } else if (node !== start && !holdsTaken.has(lower)) {
+    } else if (whole && node !== start && !holdsTaken.has(lower)) {
       const verdict = judge(step);
       if (verdict !== null && !isNeverOffered(node.path, env)) {
         offer(node.path, node.bytes, verdict, folderFacts(look, node, verdict));
@@ -258,7 +262,7 @@ export async function detectRemovable(
   const shut = new Set(closed);
   for (const file of ctx.notableFiles ?? []) {
     if (file.size < minFileBytes || now - file.mtimeMs < WEEK_MS) continue;
-    if (inside(file.path, shut) || taken.has(file.path.toLowerCase())) continue;
+    if (inside(file.path, shut) || taken.has(file.path.toLowerCase()) || managed.isManaged(file.path)) continue;
     const folder = dirname(file.path);
     const place = placeOf(folder, places);
     if (place === 'closed' || place === 'program' || isNeverOffered(file.path, env)) continue;

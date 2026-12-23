@@ -113,6 +113,11 @@ describe('scanTask', () => {
     expect(sink.submits).toEqual([]);
   });
 
+  it('marks only a folder that cannot be listed as unreadable', () => {
+    expect(run({}, 1000).opens[0]).toMatchObject({ unreadable: true, partial: true, errorCount: 1 });
+    expect(run({ [root]: {} }, 1000).opens[0]).not.toHaveProperty('unreadable');
+  });
+
   it('submits the root children immediately', () => {
     const sink = run(
       {

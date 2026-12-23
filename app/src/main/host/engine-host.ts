@@ -331,6 +331,8 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     /** What each cleanup rule matched, with the size it counted. */
     matches: ResultMatch[];
     findings: CacheFinding[];
+    /** Rules of this drive that could not look. */
+    unchecked: string[];
   } | null = null;
 
   let lastRun: {
@@ -508,6 +510,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     const quickRunId = randomUUID();
     const startedAt = now();
     let cancelled = false;
+    const markers: Marker[] = [];
 
     const tree = await measureDirectories(
       discovery.filter((match) => actions.get(match.ruleId) !== 'empty-recycle-bin').map((match) => match.path),
@@ -545,7 +548,13 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
             cancelled = true;
             return null;
           }
+          // Without these the plan would not know which folders another program looks after.
+          for (const marker of result.markers) if (marker.kind === 'managed-folder') markers.push(marker);
           return result.tree.get(result.root) ?? null;
+        } catch (error) {
+          // One folder that cannot be read is left out; the others can still be cleaned.
+          if (isUnreadable(error)) return null;
+          throw error;
         } finally {
           active = null;
           settle();
@@ -554,7 +563,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     );
 
     if (cancelled || quickCancelRequested) throw new Error('Quick clean cancelled');
-    return { source: 'targeted', root, scanAgeMs: null, rules, ctx: { root, tree, markers: [], probe } };
+    return { source: 'targeted', root, scanAgeMs: null, rules, ctx: { root, tree, markers, probe } };
   }
 
   async function resolveQuickSource(): Promise<PlanSource> {
@@ -1015,6 +1024,11 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     return error instanceof Error ? error.message : String(error);
   }
 
+  /** By name, so that a fake or another copy of core is recognised too. */
+  function isUnreadable(error: unknown): boolean {
+    return error instanceof Error && error.name === 'ScanUnreadableError';
+  }
+
   /** What detection found, as rules, so the live plan offers exactly what the scan showed. */
   function capturedDetectedRules(matches: RuleMatchWithRule[]): Rule[] {
     return Object.values(DETECTED_RULES).map(({ id, category, title }) => ({
@@ -1211,6 +1225,11 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     const settled = new Promise<void>((resolve) => {
       settle = resolve;
     });
+    const before = { lastResults, lastRun, recentlyCleaned, cleanedFolders: [...cleanedFolders] };
+    const restoreResults = (): void => {
+      ({ lastResults, lastRun, recentlyCleaned } = before);
+      for (const folder of before.cleanedFolders) cleanedFolders.add(folder);
+    };
     lastResults = null;
     lastRun = null;
     pendingPlans.clear();
@@ -1232,6 +1251,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       finishLive,
       volumeList,
       installsPromise,
+      restoreResults,
     });
 
     return { ok: true, runId };
@@ -1250,6 +1270,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     finishLive: (result: ScanResult | null) => void;
     volumeList: VolumeInfo[];
     installsPromise: Promise<InstalledAppsSnapshot>;
+    restoreResults: () => void;
   }): Promise<void> {
     try {
       const result = await input.session.start();
@@ -1284,10 +1305,14 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     } catch (error) {
       input.finishLive(null);
       input.progress.cancel();
+      // Nothing was read, so what the last scan found still stands.
+      const unreadable = isUnreadable(error);
+      if (unreadable) input.restoreResults();
       emit({
         type: 'failed',
         runId: input.runId,
-        message: error instanceof Error ? error.message : String(error),
+        message: messageOf(error),
+        ...(unreadable ? { reason: 'unreadable' as const } : {}),
       });
     } finally {
       active = null;
@@ -1336,6 +1361,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
 
     emit({ type: 'finalize-progress', runId, step: 'rules' });
     const installs = await installsPromise;
+    const unchecked = new Set<string>();
     const ctx: RuleContext = {
       root: result.root,
       tree: result.tree,
@@ -1344,6 +1370,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       probe,
       projects: analysis.projects,
       installs,
+      unchecked: (ruleId) => unchecked.add(ruleId),
     };
     const curatedMatches = await instrumentAsync('finalize.collectRuleMatches', () => collectRuleMatches(rules, ctx));
     const ownerOf = createOwners(env, installs.apps);
@@ -1390,6 +1417,8 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       rows,
       matches,
       findings,
+      // Every rule runs on every drive and another drive's matches are dropped, so a failure there says nothing.
+      unchecked: onSystemDrive(result.root) ? [...unchecked] : [],
     };
 
     lastRun = {
@@ -1642,6 +1671,10 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       categories: state.categories,
       contributors: topContributors(summaryRows(state, requestedRoot)),
       notes: spaceNotes(state, requestedRoot),
+      // The root folder counts everything below it, and is the same figure in a saved scan.
+      unreadable: state.rows.find((row) => row.parent === null)?.errorCount ?? 0,
+      // The saved scan does not record it, and its format is not changed for one sentence.
+      unchecked: state.source === 'live' ? (lastResults?.unchecked ?? []) : [],
     };
   }
 

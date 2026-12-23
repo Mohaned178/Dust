@@ -3,6 +3,7 @@ import { canonicalizePath } from '../cleaner/guard';
 import { PROJECT_TYPE_LABELS, findBuildFolders, gradeBuildUnit } from './build-folders';
 import type { BuildUnit } from './build-folders';
 import type { AggregateTree } from '../model/tree';
+import { createManagedCheck, type ManagedCheck } from '../rules/managed';
 import type { FsProbe } from '../rules/types';
 import { ancestorKeys, discoverProjects } from './discover';
 import { INSTALLED_SOFTWARE_REASON, isInstalledSoftwarePath } from './installed-software';
@@ -23,6 +24,9 @@ import type {
 } from './types';
 
 const DAY = 24 * 60 * 60 * 1000;
+
+export const MANAGED_REASON =
+  'kept the same on other devices by another program \u2014 deleting would delete it there too';
 
 const GLOBAL_INSTALL_ROOT_REASON = 'global install root \u2014 not offered (Phase 2)';
 
@@ -142,6 +146,9 @@ function gradeForPlace(
   input: ClassifyInput,
   grade: () => Restorability,
 ): Restorability {
+  if (isManagedProject(root, folders, createManagedCheck(input.markers))) {
+    return { grade: 'not-offered', reasons: [MANAGED_REASON], restoreCommand: null };
+  }
   if (isInstalledSoftwarePath(root)) {
     return { grade: 'not-offered', reasons: [INSTALLED_SOFTWARE_REASON], restoreCommand: null };
   }
@@ -154,6 +161,10 @@ function gradeForPlace(
     restorability.reasons.unshift(TOOL_FILES_REASON);
   }
   return restorability;
+}
+
+function isManagedProject(root: string, folders: ReadonlyArray<{ path: string }>, check: ManagedCheck): boolean {
+  return check.isManaged(root) || folders.some(({ path }) => check.isManaged(path) || check.holdsManaged(path));
 }
 
 function placeOf(root: string, input: ClassifyInput, pins: Set<string>) {
@@ -174,6 +185,7 @@ function classifyOrphan(orphan: DiscoveredOrphan, input: ClassifyInput, pins: Se
   const globalInstallRoot = isUnderAnyRoot(orphan.path, input.globalInstallRoots);
   const installedSoftware = isInstalledSoftwarePath(orphan.path);
   const inTemp = isInsideAny(orphan.path, input.tempFolders ?? []);
+  const managed = isManagedProject(parentDir, [{ path: orphan.path }], createManagedCheck(input.markers));
   const reasons = ['no manifest or lockfile found — node_modules cannot be recreated'];
   const evidence = ['Orphaned node_modules — no package.json above', 'cannot be recreated'];
   if (globalInstallRoot) {
@@ -189,6 +201,10 @@ function classifyOrphan(orphan: DiscoveredOrphan, input: ClassifyInput, pins: Se
   } else if (holdsToolFiles(orphan.path, [], input.userProfile)) {
     reasons.unshift(TOOL_FILES_REASON);
     evidence.push(TOOL_FILES_REASON);
+  }
+  if (managed) {
+    reasons.unshift(MANAGED_REASON);
+    evidence.push(MANAGED_REASON);
   }
   return {
     path: orphan.path,
@@ -206,7 +222,7 @@ function classifyOrphan(orphan: DiscoveredOrphan, input: ClassifyInput, pins: Se
       reasons,
       restoreCommand: null,
     },
-    offered: !pinned && !external && !globalInstallRoot && !installedSoftware && !inTemp,
+    offered: !managed && !pinned && !external && !globalInstallRoot && !installedSoftware && !inTemp,
     evidence,
   };
 }

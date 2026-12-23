@@ -24,6 +24,7 @@ export function scanTask(taskPath: string, isRoot: boolean, ctx: WorkerScanConte
 
     const result = scanDirectory(dir, trackMtime, {
       enumerator: ctx.enumerator,
+      isRoot: root,
       isExcluded: ctx.isExcluded,
       clusterSize: ctx.clusterSize,
       shouldAbort: ctx.shouldAbort,
@@ -43,6 +44,7 @@ export function scanTask(taskPath: string, isRoot: boolean, ctx: WorkerScanConte
       newestMtimeMs: result.newestMtimeMs,
       partial: result.partial,
       childDirs: result.childDirs,
+      ...(result.unreadable && { unreadable: true }),
       ...(result.notableFiles.length > 0 && { notableFiles: result.notableFiles }),
     });
 

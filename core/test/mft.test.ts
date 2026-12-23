@@ -99,6 +99,94 @@ describe('scanMft', () => {
     expect(result.rootRecord).toMatchObject({ linkCount: 2, fileCount: 0, bytes: 0, folderCount: 0 });
   });
 
+  it('counts and descends tagged entries that are not links, and reports managed folders once', () => {
+    const cloud = 0x9000_601a;
+    const dedup = 0x8000_0013;
+    const tagged = (index: number, parent: number, name: string, reparseTag: number) => ({
+      index,
+      size: 5000,
+      reparse: true,
+      reparseTag,
+      names: [{ parent, name }],
+    });
+    const { result, folders, markers } = scan({
+      records: [
+        { index: 16, dir: true, reparse: true, reparseTag: cloud, names: [{ parent: 5, name: 'OneDrive' }] },
+        tagged(17, 16, 'a.docx', cloud),
+        tagged(18, 16, 'b.docx', cloud),
+        { index: 19, dir: true, names: [{ parent: 5, name: 'plain' }] },
+        tagged(20, 19, 'deduplicated.bin', dedup),
+        { index: 21, dir: true, reparse: true, reparseTag: 0xa000_0003, names: [{ parent: 5, name: 'junction' }] },
+        { index: 22, size: 9, names: [{ parent: 21, name: 'ghost.txt' }] },
+        { ...tagged(23, 5, 'unknown', cloud), reparseNonResident: true },
+        { index: 24, size: 9, reparse: false, attributes: 0x400, names: [{ parent: 5, name: 'no-tag' }] },
+        tagged(25, 5, 'in-root.txt', cloud),
+      ],
+    });
+
+    expect(folders.get('X:\\OneDrive')).toMatchObject({ bytes: 10_000, fileCount: 2, linkCount: 0 });
+    expect(folders.get('X:\\plain')).toMatchObject({ bytes: 5000, fileCount: 1 });
+    expect(folders.has('X:\\junction')).toBe(false);
+    expect(result.rootRecord).toMatchObject({ bytes: 20_000, fileCount: 4, folderCount: 2, linkCount: 3 });
+    expect(markers).toEqual([
+      { kind: 'managed-folder', path: 'X:\\OneDrive' },
+      { kind: 'managed-folder', path: ROOT },
+    ]);
+  });
+
+  it('reads a tag that sits in an extension record', () => {
+    const { result, markers } = scan({
+      records: [
+        { index: 16, size: 100, reparse: true, names: [{ parent: 5, name: 'a.docx' }] },
+        { index: 17, baseRecord: 16, reparseTag: 0x9000_001a },
+      ],
+    });
+    // The base record's own all-zero value is replaced by the later one.
+    expect(result.rootRecord).toMatchObject({ fileCount: 1, linkCount: 0, bytes: 100 });
+    expect(markers).toEqual([{ kind: 'managed-folder', path: ROOT }]);
+  });
+
+  it('counts no bytes for files whose content is elsewhere', () => {
+    const recall = 0x40_0000;
+    const { result } = scan({
+      records: [
+        {
+          index: 16,
+          size: 200 * 1024 * 1024,
+          allocated: CLUSTER,
+          sparseAllocated: 0,
+          attributes: recall,
+          reparseTag: 0x9000_001a,
+          reparse: true,
+          names: [{ parent: 5, name: 'online-only.iso' }],
+        },
+        { index: 17, size: 30, resident: true, attributes: 0x1000, names: [{ parent: 5, name: 'resident.txt' }] },
+        { index: 18, size: 5000, attributes: recall, names: [{ parent: 5, name: 'local.bin' }] },
+      ],
+    });
+    expect(result.rootRecord).toMatchObject({ fileCount: 3, bytes: 5030, allocatedBytes: 2 * CLUSTER });
+    expect(result.notableFiles).toEqual([]);
+  });
+
+  it('takes the allocation of a compressed system file from its named stream', () => {
+    const { result, markers } = scan({
+      records: [
+        {
+          index: 16,
+          size: 40_000,
+          allocated: 10 * CLUSTER,
+          sparseAllocated: 0,
+          reparse: true,
+          reparseTag: 0x8000_0017,
+          wofAllocated: 3 * CLUSTER,
+          names: [{ parent: 5, name: 'notepad.exe' }],
+        },
+      ],
+    });
+    expect(result.rootRecord).toMatchObject({ fileCount: 1, bytes: 40_000, allocatedBytes: 3 * CLUSTER });
+    expect(markers).toEqual([]);
+  });
+
   it('skips excluded names and paths with everything beneath them', () => {
     const { result, folders } = scan(
       {

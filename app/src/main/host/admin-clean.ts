@@ -22,6 +22,7 @@ const REASONS: Record<string, CleanItemReason> = {
   'ADMIN-STOPPED': 'admin-stopped',
   'KEPT-FOR-REVIEW': 'kept-for-review',
   'NOT-OFFERED': 'no-longer-offered',
+  MANAGED: 'managed',
 };
 
 /** Codes only the helper gives, for something it would not touch. */
@@ -38,6 +39,8 @@ const NOT_SAFE = new Set([
 ]);
 
 export function reasonForResult(result: ItemResult): CleanItemReason | undefined {
+  // Said even when other errors came first: the user has to know why it stays.
+  if (result.errors.some((error) => error.code === 'MANAGED')) return 'managed';
   const code = result.errors[0]?.code ?? '';
   // Something that was partly cleaned is reported as that.
   return REASONS[code] ?? (result.status === 'failed' && NOT_SAFE.has(code) ? 'not-safe' : undefined);

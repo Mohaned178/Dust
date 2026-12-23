@@ -14,7 +14,8 @@
 //!
 //! Tree operations replay a walk of the tree. The first byte holds the
 //! operation in its low 4 bits and flags in the high 4:
-//!   1 enter     flags: 16 wide name, 32 node_modules marker, 64 .git marker
+//!   1 enter     flags: 16 wide name, 32 node_modules marker, 64 .git marker,
+//!               128 managed folder
 //!               name length u16, name (Latin-1, or UTF-16 when wide)
 //!   2 leave     flag: 16 partial
 //!               bytes f64, allocated f64, newest f64, files u32, folders u32,
@@ -34,10 +35,10 @@
 use crate::names::Exclusions;
 use crate::notable::NotableFile;
 use crate::scan::{Area, Finished};
-use crate::tree::{FileMarker, Node, Tree, GIT_MARKER, HAS_FILE_MARKERS, NODE_MODULES_MARKER, NONE, PARTIAL};
+use crate::tree::{FileMarker, Node, Tree, GIT_MARKER, HAS_FILE_MARKERS, MANAGED, NODE_MODULES_MARKER, NONE, PARTIAL};
 use std::io::{self, Read, Write};
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 const FRAME_PROGRESS: u8 = 1;
 const FRAME_TREE: u8 = 2;
 const FRAME_END: u8 = 3;
@@ -205,6 +206,9 @@ impl<W: Write> Output<W> {
         if node.flags & GIT_MARKER != 0 {
             op |= 64;
         }
+        if node.flags & MANAGED != 0 {
+            op |= 128;
+        }
         self.name(op, tree.name(node));
         if node.flags & HAS_FILE_MARKERS != 0 {
             for (_, kind, name) in tree.markers_of(index) {
@@ -298,7 +302,7 @@ impl<W: Write> Output<W> {
         let folder_markers = tree
             .nodes
             .iter()
-            .map(|node| u32::from(node.flags & NODE_MODULES_MARKER != 0) + u32::from(node.flags & GIT_MARKER != 0))
+            .map(|node| (node.flags & (NODE_MODULES_MARKER | GIT_MARKER | MANAGED)).count_ones())
             .sum::<u32>();
         self.begin(FRAME_END);
         self.frame.push(u8::from(result.cancelled));
@@ -378,7 +382,7 @@ mod tests {
             cancelled: false,
         };
         Output::start(&mut bytes).unwrap().finish(&result).unwrap();
-        assert_eq!(bytes[8..12], 5u32.to_le_bytes());
+        assert_eq!(bytes[8..12], 6u32.to_le_bytes());
         // The unnamed root, then one operation of four bytes for each file.
         let ops = &bytes[17 + 3..17 + 3 + 5 * 4];
         assert_eq!(
@@ -387,6 +391,27 @@ mod tests {
         );
         // The end frame counts them.
         assert_eq!(bytes[bytes.len() - 33 + 5..][..4], 5u32.to_le_bytes());
+    }
+
+    #[test]
+    fn flags_and_counts_managed_folders() {
+        let mut tree = Tree::new(0);
+        let mut root = Listing {
+            managed: true,
+            ..Listing::default()
+        };
+        tree.commit(0, &mut root).unwrap();
+        tree.roll_up();
+        let mut bytes = Vec::new();
+        let result = Finished {
+            tree,
+            notable: vec![],
+            cancelled: false,
+        };
+        Output::start(&mut bytes).unwrap().finish(&result).unwrap();
+        assert_eq!(bytes[17], OP_ENTER | 128);
+        // The end frame counts it.
+        assert_eq!(bytes[bytes.len() - 33 + 5..][..4], 1u32.to_le_bytes());
     }
 
     #[test]

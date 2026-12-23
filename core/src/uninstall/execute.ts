@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import { lstatSync, rmdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { deletePathTree } from '../cleaner/executor';
+import { createManagedProbe, hasManagedInside } from '../cleaner/managed-live';
 import { stageManyToRecycleBin, stageToRecycleBin } from '../cleaner/recycle';
 import type { HoldingStore } from '../cleaner/holding';
 import { createRegistryBackup, fullRegistryPath } from './backup';
@@ -207,13 +208,14 @@ export function defaultFileRemover(): FileRemover {
   };
 }
 
-function holdLeftover(
+async function holdLeftover(
   holding: HoldingStore,
   sessionId: string,
   action: { path: string; bytes: number },
-): FileRemoveOutcome {
+): Promise<FileRemoveOutcome> {
   let result;
   try {
+    if (await hasManagedInside(action.path)) return { status: 'kept', bytes: 0, skippedLocked: 0, code: 'MANAGED' };
     result = holding.hold(sessionId, action.path, action.bytes);
   } catch {
     return { status: 'kept', bytes: 0, skippedLocked: 0, code: 'HOLD-FAILED' };
@@ -616,7 +618,7 @@ export async function executeRemoval(
       }
       const precheck = precheckRemovable(action.path);
       if (precheck !== null) outcomes.set(action.path, precheck);
-      else if (deps.holding !== undefined) outcomes.set(action.path, holdLeftover(deps.holding, plan.id, action));
+      else if (deps.holding !== undefined) outcomes.set(action.path, await holdLeftover(deps.holding, plan.id, action));
       else recycleTargets.push(action.path);
     }
 
@@ -690,7 +692,7 @@ export async function executeRemoval(
     );
     for (const parent of emptyParents) {
       const target = assertUninstallTarget(parent, policy);
-      if (!target.ok) continue;
+      if (!target.ok || createManagedProbe().within(target.path)) continue;
       try {
         rmdirSync(target.path);
         deps.journal.append('file-item', { path: target.path, mode: 'rmdir-empty' });

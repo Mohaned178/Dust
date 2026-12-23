@@ -5,7 +5,7 @@ export { NodeFsEnumerator } from './scanner/enumerator';
 export type { Enumerator, ListResult } from './scanner/enumerator';
 export { createExclusionPredicate } from './scanner/exclusions';
 export type { ExclusionConfig } from './scanner/exclusions';
-export { ScanSession } from './scanner/session';
+export { ScanSession, ScanUnreadableError } from './scanner/session';
 export type { PoolOptions, ScanMethod, ScanResult, SessionOptions } from './scanner/session';
 export type { PoolLimits } from './scan/protocol';
 export { defaultWorkerCount, defaultWorkersForVolume, DEFAULT_POOL_LIMITS, HDD_WORKERS } from './scan/limits';

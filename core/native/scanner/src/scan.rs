@@ -6,7 +6,7 @@ use crate::dirinfo::{Entries, Kind};
 use crate::names::{lower_equals_ascii, path_has_segment, project_file, Exclusions, FolderExclusions};
 use crate::notable::{is_notable, NotableFile, NotableList};
 use crate::tree::{
-    ChildName, FileMarker, Listing, Tree, GIT_MARKER, IN_NODE_MODULES, NODE_MODULES_MARKER, TRACK_MTIME,
+    ChildName, FileMarker, Listing, Tree, GIT_MARKER, IN_NODE_MODULES, MANAGED, NODE_MODULES_MARKER, TRACK_MTIME,
 };
 use crate::win::{DirBuffer, Directory, Page};
 use crate::wire::{Request, Totals};
@@ -47,6 +47,8 @@ struct State {
     latest: u32,
     /// Out of memory or indexes: there is no usable result.
     failed: bool,
+    /// The root could not be read, so another scan method has to try.
+    refused: bool,
 }
 
 impl State {
@@ -72,6 +74,17 @@ pub struct Finished {
     pub tree: Tree,
     pub notable: Vec<NotableFile>,
     pub cancelled: bool,
+}
+
+/// How listing one folder ended.
+#[derive(Clone, Copy)]
+enum Listed {
+    /// There is something to store, even if it is only an error.
+    Done,
+    /// The scan was cancelled halfway.
+    Cancelled,
+    /// The root could not be opened or its first page could not be read.
+    Refused,
 }
 
 /// Buffers a thread reuses for every folder.
@@ -109,6 +122,7 @@ impl Scan {
                 areas: Vec::new(),
                 latest: 0,
                 failed: false,
+                refused: false,
             }),
             work: Condvar::new(),
             finished: Condvar::new(),
@@ -142,22 +156,25 @@ impl Scan {
         };
         let mut listed = None;
         while let Some((index, flags, exclusions)) = self.next(listed, &mut scratch) {
-            let complete = self.list(index, flags, &exclusions, &mut scratch);
-            listed = Some((index, complete));
+            let outcome = self.list(index, flags, &exclusions, &mut scratch);
+            listed = Some((index, outcome));
         }
     }
 
     /// Stores the folder a thread just listed and picks its next one.
-    fn next(&self, listed: Option<(u32, bool)>, scratch: &mut Scratch) -> Option<(u32, u8, FolderExclusions)> {
+    fn next(&self, listed: Option<(u32, Listed)>, scratch: &mut Scratch) -> Option<(u32, u8, FolderExclusions)> {
         let mut state = self.lock();
-        if let Some((index, complete)) = listed {
+        if let Some((index, outcome)) = listed {
             state.active -= 1;
-            if complete {
-                self.store(&mut state, index, &mut scratch.listing);
+            // Recorded under the same lock, so `wait` never sees a finished scan without it.
+            match outcome {
+                Listed::Done => self.store(&mut state, index, &mut scratch.listing),
+                Listed::Cancelled => {}
+                Listed::Refused => state.refused = true,
             }
         }
         let index = loop {
-            if state.failed || self.is_cancelled() || state.is_complete() {
+            if state.failed || state.refused || self.is_cancelled() || state.is_complete() {
                 self.work.notify_all();
                 self.finished.notify_all();
                 return None;
@@ -226,8 +243,8 @@ impl Scan {
         }
     }
 
-    /// Lists one folder. False when the scan was cancelled halfway.
-    fn list(&self, index: u32, flags: u8, exclusions: &FolderExclusions, scratch: &mut Scratch) -> bool {
+    /// Lists one folder.
+    fn list(&self, index: u32, flags: u8, exclusions: &FolderExclusions, scratch: &mut Scratch) -> Listed {
         let Scratch {
             buffer,
             name,
@@ -236,16 +253,23 @@ impl Scan {
             ..
         } = scratch;
         listing.clear();
-        let Some(directory) = Directory::open(path, index == 0) else {
+        let is_root = index == 0;
+        let Some(directory) = Directory::open(path, is_root) else {
+            if is_root {
+                return Listed::Refused;
+            }
             listing.errors = 1;
             listing.partial = true;
-            return true;
+            return Listed::Done;
         };
+        let mut first_page = true;
         loop {
             if self.is_cancelled() {
-                return false;
+                return Listed::Cancelled;
             }
-            match directory.read(buffer) {
+            let page = directory.read(buffer);
+            let first = std::mem::replace(&mut first_page, false);
+            match page {
                 Page::Entries => {
                     let mut entries = Entries::new(&buffer.0);
                     while let Some(entry) = entries.next_into(name) {
@@ -254,8 +278,9 @@ impl Scan {
                         }
                         match entry.kind {
                             Kind::Link => listing.links += 1,
-                            Kind::Dir => add_folder(listing, name, flags),
+                            Kind::Dir => add_folder(listing, name, flags, entry.managed),
                             Kind::File => {
+                                listing.managed |= entry.managed;
                                 listing.files += 1;
                                 listing.bytes = listing.bytes.saturating_add(entry.size);
                                 listing.allocated = listing
@@ -283,13 +308,21 @@ impl Scan {
                     }
                     if entries.malformed {
                         listing.errors += 1;
-                        return true;
+                        listing.partial = true;
+                        return Listed::Done;
                     }
                 }
-                Page::End => return true,
-                Page::Failed => {
+                Page::End => return Listed::Done,
+                // An empty drive, not a refusal.
+                Page::NotFound if is_root && first => return Listed::Done,
+                Page::NotFound | Page::Failed => {
+                    if is_root && first {
+                        return Listed::Refused;
+                    }
+                    // The folder was not read to its end.
                     listing.errors += 1;
-                    return true;
+                    listing.partial = true;
+                    return Listed::Done;
                 }
             }
         }
@@ -303,7 +336,14 @@ impl Scan {
             if state.failed {
                 return Outcome::Failed;
             }
-            if state.is_complete() || self.is_cancelled() {
+            if self.is_cancelled() {
+                break;
+            }
+            // After the cancel check: a cancel wins over a refusal.
+            if state.refused {
+                return Outcome::Failed;
+            }
+            if state.is_complete() {
                 break;
             }
             let left = interval.saturating_sub(started.elapsed());
@@ -317,7 +357,8 @@ impl Scan {
             state = self.wait_finished(state, left);
         }
 
-        let cancelled = !state.is_complete();
+        // A refused root is only reached here when the scan was also cancelled.
+        let cancelled = !state.is_complete() || state.refused;
         let cancelled_at = Instant::now();
         while state.active > 0 && cancelled_at.elapsed() < CANCEL_GRACE {
             let left = CANCEL_GRACE.saturating_sub(cancelled_at.elapsed());
@@ -358,7 +399,7 @@ fn largest_areas(state: &State) -> Vec<Area> {
         .collect()
 }
 
-fn add_folder(listing: &mut Listing, name: &[u16], parent_flags: u8) {
+fn add_folder(listing: &mut Listing, name: &[u16], parent_flags: u8, managed: bool) {
     // Windows never returns such names. Used in a path they would point
     // somewhere else, so a damaged or hostile drive must not get them through.
     if name.is_empty() || name.iter().any(|&unit| matches!(unit, 0 | 0x2f | 0x5c)) {
@@ -377,6 +418,10 @@ fn add_folder(listing: &mut Listing, name: &[u16], parent_flags: u8) {
         flags = (flags | IN_NODE_MODULES) & !TRACK_MTIME;
     } else if lower_equals_ascii(name, ".git") {
         flags = (flags | GIT_MARKER) & !TRACK_MTIME;
+    }
+    // Not taken from the parent: each folder says it for itself.
+    if managed {
+        flags |= MANAGED;
     }
     listing.children.push(ChildName { len, flags });
     listing.child_names.extend_from_slice(name);
@@ -407,6 +452,7 @@ fn verbatim(root: &[u16]) -> Vec<u16> {
 mod tests {
     use super::*;
     use crate::tree::tests::utf16;
+    use std::sync::Arc;
 
     fn scan(root: &str) -> Scan {
         Scan::new(
@@ -437,15 +483,15 @@ mod tests {
     #[test]
     fn marks_the_outer_node_modules_only() {
         let mut outer = Listing::default();
-        add_folder(&mut outer, &utf16("Node_Modules"), TRACK_MTIME);
-        add_folder(&mut outer, &utf16(".git"), TRACK_MTIME);
-        add_folder(&mut outer, &utf16("src"), TRACK_MTIME);
+        add_folder(&mut outer, &utf16("Node_Modules"), TRACK_MTIME, false);
+        add_folder(&mut outer, &utf16(".git"), TRACK_MTIME, false);
+        add_folder(&mut outer, &utf16("src"), TRACK_MTIME, false);
         assert_eq!(outer.children[0].flags, IN_NODE_MODULES | NODE_MODULES_MARKER);
         assert_eq!(outer.children[1].flags, GIT_MARKER);
         assert_eq!(outer.children[2].flags, TRACK_MTIME);
         let mut inner = Listing::default();
-        add_folder(&mut inner, &utf16("node_modules"), IN_NODE_MODULES);
-        add_folder(&mut inner, &utf16(".git"), IN_NODE_MODULES);
+        add_folder(&mut inner, &utf16("node_modules"), IN_NODE_MODULES, false);
+        add_folder(&mut inner, &utf16(".git"), IN_NODE_MODULES, false);
         assert_eq!(inner.children[0].flags, IN_NODE_MODULES);
         assert_eq!(inner.children[1].flags, IN_NODE_MODULES | GIT_MARKER);
     }
@@ -454,7 +500,7 @@ mod tests {
     fn refuses_names_that_would_leave_the_folder() {
         let mut listing = Listing::default();
         for name in ["", "a\\..\\..\\b", "a/b", "a\0b"] {
-            add_folder(&mut listing, &utf16(name), 0);
+            add_folder(&mut listing, &utf16(name), 0, false);
         }
         assert!(listing.children.is_empty());
         assert_eq!(listing.errors, 4);
@@ -469,15 +515,79 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_missing_root_as_one_error() {
+    fn fails_when_the_root_cannot_be_read() {
+        // A missing folder cannot be opened. A file can, but its first page cannot be read.
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "\\Cargo.toml");
+        for root in ["Z:\\dust-scan\\no such folder", file] {
+            let scan = scan(root);
+            scan.work();
+            assert!(matches!(scan.wait(Duration::ZERO), Outcome::Failed), "{root}");
+        }
+    }
+
+    #[test]
+    fn a_refused_root_wakes_the_waiting_threads() {
+        let scan = Arc::new(scan("Z:\\dust-scan\\no such folder"));
+        let workers: Vec<_> = (0..4)
+            .map(|_| {
+                let scan = Arc::clone(&scan);
+                std::thread::spawn(move || scan.work())
+            })
+            .collect();
+        assert!(matches!(scan.wait(Duration::from_secs(60)), Outcome::Failed));
+        for worker in workers {
+            worker.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn a_cancel_wins_over_a_refused_root() {
         let scan = scan("Z:\\dust-scan\\no such folder");
+        scan.work();
+        scan.cancel();
+        let Outcome::Finished(Finished { tree, cancelled, .. }) = scan.wait(Duration::ZERO) else {
+            panic!("the scan did not finish");
+        };
+        assert!(cancelled);
+        assert_ne!(tree.nodes[0].flags & crate::tree::PARTIAL, 0);
+    }
+
+    #[test]
+    fn counts_an_unreadable_folder_below_the_root_as_one_error() {
+        let scan = scan("Z:\\dust-scan");
+        let mut root = Listing::default();
+        add_folder(&mut root, &utf16("no such folder"), 0, false);
+        scan.lock().pending.clear();
+        scan.store(&mut scan.lock(), 0, &mut root);
+        // The root is stored, so its child is all that is left.
         scan.work();
         let Outcome::Finished(Finished { tree, cancelled, .. }) = scan.wait(Duration::ZERO) else {
             panic!("the scan did not finish");
         };
         assert!(!cancelled);
         assert_eq!(tree.nodes[0].errors, 1);
-        assert_ne!(tree.nodes[0].flags & crate::tree::PARTIAL, 0);
+        assert_ne!(tree.nodes[1].flags & crate::tree::PARTIAL, 0);
+    }
+
+    #[test]
+    fn marks_a_managed_folder_once() {
+        let mut tree = Tree::new(0);
+        let mut root = Listing::default();
+        add_folder(&mut root, &utf16("both"), 0, true);
+        add_folder(&mut root, &utf16("by file"), 0, false);
+        add_folder(&mut root, &utf16("plain"), 0, false);
+        tree.commit(0, &mut root).unwrap();
+        for index in [1, 2] {
+            let mut listing = Listing {
+                managed: true,
+                ..Listing::default()
+            };
+            add_folder(&mut listing, &utf16("sub"), tree.nodes[index].flags, false);
+            tree.commit(index as u32, &mut listing).unwrap();
+        }
+        let managed: Vec<_> = tree.nodes.iter().map(|node| node.flags & MANAGED != 0).collect();
+        // The root, its three folders, then the two subfolders, which inherit nothing.
+        assert_eq!(managed, [false, true, true, false, false, false]);
     }
 
     #[test]
@@ -489,7 +599,7 @@ mod tests {
                 ..Listing::default()
             };
             for name in names {
-                add_folder(&mut listing, &utf16(name), 0);
+                add_folder(&mut listing, &utf16(name), 0, false);
             }
             listing
         };

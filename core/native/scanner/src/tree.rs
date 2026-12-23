@@ -13,6 +13,8 @@ pub const GIT_MARKER: u8 = 8;
 pub const PARTIAL: u8 = 16;
 pub const LISTED: u8 = 32;
 pub const HAS_FILE_MARKERS: u8 = 64;
+/// Another program looks after the folder, or after a file directly in it.
+pub const MANAGED: u8 = 128;
 
 /// The tree no longer fits in memory or in 32-bit indexes.
 #[derive(Debug)]
@@ -71,6 +73,8 @@ pub struct Listing {
     pub links: u32,
     pub errors: u32,
     pub partial: bool,
+    /// A file directly in the folder is looked after by another program.
+    pub managed: bool,
     pub children: Vec<ChildName>,
     pub child_names: Vec<u16>,
     pub markers: Vec<(FileMarker, Vec<u16>)>,
@@ -161,6 +165,10 @@ impl Tree {
         node.flags |= LISTED;
         if listing.partial {
             node.flags |= PARTIAL;
+        }
+        // One flag, so a folder that is managed itself still gets one marker.
+        if listing.managed {
+            node.flags |= MANAGED;
         }
         if !listing.markers.is_empty() {
             node.flags |= HAS_FILE_MARKERS;

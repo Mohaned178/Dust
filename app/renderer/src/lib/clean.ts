@@ -88,6 +88,8 @@ export function refusedReasonText(reason: string): string {
       return 'Inside another item that is being cleaned.';
     case 'invalid-recovery':
       return 'Dust could not tell how to bring it back.';
+    case 'managed':
+      return 'Another program, such as a cloud service, looks after this. Deleting it here could delete it on your other devices.';
     case 'volume-root':
       return 'Whole drives are never cleaned.';
     case 'protected-root':
@@ -112,6 +114,8 @@ function reasonText(reason: CleanItemReason): string {
       return 'Kept, because it is recent and may still be needed. If you start Dust as administrator from Settings, you can clean it and still undo that.';
     case 'no-longer-offered':
       return 'Left alone. When Dust looked again, there was nothing here to clean.';
+    case 'managed':
+      return 'Left alone. Another program, such as a cloud service, looks after this, and deleting it here could delete it on your other devices.';
     case 'not-safe':
       return 'Left alone, because it could not be deleted safely.';
     case 'stopped':
@@ -122,6 +126,9 @@ function reasonText(reason: CleanItemReason): string {
 export function resultStatusText(item: CleanItemResult): string {
   if (item.ruleId === 'duplicate-files' && item.reason === 'no-longer-offered') {
     return 'Left alone. It changed or is gone, or no unchanged copy would stay.';
+  }
+  if (item.reason === 'managed' && item.deletedBytes + item.heldBytes > 0) {
+    return 'Partly cleaned. Another program, such as a cloud service, looks after the rest, and deleting it here could delete it on your other devices.';
   }
   if (item.reason !== undefined) return reasonText(item.reason);
   if (item.status === 'partial') {

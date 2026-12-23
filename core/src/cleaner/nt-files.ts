@@ -1,4 +1,5 @@
 import koffi from 'koffi';
+import { showCloudTags } from '../system/cloud-tags';
 
 // File calls for the contained remover, straight from ntdll. They differ from the path functions of Node in one way
 // that matters: a name is opened relative to a folder that is already open, and a link is never followed.
@@ -115,6 +116,8 @@ export interface NtFileInfo {
 export interface NtDirEntry {
   name: string;
   directory: boolean;
+  /** Has the reparse attribute. */
+  link: boolean;
 }
 
 export interface OpenRights {
@@ -128,6 +131,7 @@ let cachedCalls: NtCalls | null = null;
 export function loadNtCalls(): NtCalls | null {
   if (process.platform !== 'win32') return null;
   if (cachedCalls) return cachedCalls;
+  showCloudTags();
   try {
     const ntdll = koffi.load('ntdll.dll');
     const unicodeString = koffi.struct({ Length: 'uint16', MaximumLength: 'uint16', Buffer: 'void *' });
@@ -304,11 +308,8 @@ export class NtFiles {
         const nameBytes = this.buffer.readUInt32LE(offset + 60);
         const name = this.buffer.toString('utf16le', offset + 64, offset + 64 + nameBytes);
         if (name !== '.' && name !== '..') {
-          entries.push({
-            name,
-            directory:
-              (attributes & FILE_ATTRIBUTE_DIRECTORY) !== 0 && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) === 0,
-          });
+          const link = (attributes & FILE_ATTRIBUTE_REPARSE_POINT) !== 0;
+          entries.push({ name, directory: (attributes & FILE_ATTRIBUTE_DIRECTORY) !== 0 && !link, link });
         }
         if (next === 0) break;
         offset += next;

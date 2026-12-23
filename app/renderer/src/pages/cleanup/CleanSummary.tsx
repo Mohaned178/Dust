@@ -78,7 +78,7 @@ export function CleanSummary({ report, items, drive, ownerOf }: CleanSummaryProp
   const declined = report.items.filter((item) => item.reason === 'admin-declined').length;
   const problems = report.items.filter(
     (item) =>
-      (item.status === 'failed' || item.status === 'partial') &&
+      (item.status === 'failed' || item.status === 'partial' || item.reason === 'managed') &&
       item.reason !== 'admin-declined' &&
       item.reason !== 'stopped',
   );

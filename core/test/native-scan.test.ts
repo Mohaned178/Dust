@@ -7,7 +7,7 @@ import type { FolderRecord, Marker, ProgressUpdate } from '../src/model/types';
 import { sourceNativeScannerPath } from '../src/scan/native-path';
 import { NativeScanDecoder, replayNativeTree, startNativeScan } from '../src/scan/native-scan';
 import type { ExclusionConfig } from '../src/scanner/exclusions';
-import { ScanSession } from '../src/scanner/session';
+import { ScanSession, ScanUnreadableError } from '../src/scanner/session';
 import type { ScanResult } from '../src/scanner/session';
 import { Fixture } from './fixtures';
 
@@ -55,7 +55,7 @@ function endFrame(folders: number, markers: number, notable: number): Buffer {
   return frame(3, out);
 }
 
-const HEADER = Buffer.concat([Buffer.from('DUSTSCAN'), Buffer.from([5, 0, 0, 0])]);
+const HEADER = Buffer.concat([Buffer.from('DUSTSCAN'), Buffer.from([6, 0, 0, 0])]);
 const PROGRESS = (() => {
   const fixed = Buffer.alloc(28);
   fixed.writeDoubleLE(7, 0);
@@ -180,6 +180,18 @@ describe('native scan decoder', () => {
       { kind: 'cachedir-tag', path: 'C:\\x\\日本\\CACHEDIR.TAG' },
       { kind: 'cachedir-tag', path: 'C:\\x\\日本\\cachedir.tag' },
       { kind: 'git-dir', path: 'C:\\x\\.git' },
+    ]);
+  });
+
+  it('reports managed folders, the root among them, and counts them as markers', async () => {
+    const decoder = new NativeScanDecoder();
+    const tree = Buffer.concat([named(1 | 128, ''), named(1 | 128 | 32, 'node_modules'), leave(1), leave(1)]);
+    decoder.push(Buffer.concat([HEADER, frame(2, tree), endFrame(2, 3, 0)]));
+    const { markers } = await replayAll(decoder.finish()!.tree, 'C:\\x');
+    expect(markers).toEqual([
+      { kind: 'managed-folder', path: 'C:\\x' },
+      { kind: 'node-modules', path: 'C:\\x\\node_modules' },
+      { kind: 'managed-folder', path: 'C:\\x\\node_modules' },
     ]);
   });
 
@@ -477,8 +489,9 @@ describe.runIf(exePath !== null)(suite, () => {
     await expectSame(join(fixture.root, 'node_modules', 'dep'));
     await expectSame(join(fixture.root, '.git', 'hooks'));
     await expectSame(`${fixture.root}\\`);
-    const missing = await expectSame(join(fixture.root, 'missing'));
-    expect(missing.errors).toBe(1);
+    const missing = join(fixture.root, 'missing');
+    await expect(native(missing)).rejects.toBeInstanceOf(ScanUnreadableError);
+    await expect(walk(missing)).rejects.toBeInstanceOf(ScanUnreadableError);
   }, 60_000);
 
   it('applies configured name and path exclusions the same way', async () => {
