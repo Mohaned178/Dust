@@ -7,14 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-23
+
+Finds duplicate files and build folders, runs on ARM64, and says what a scan could not read.
+
 ### Added
 
 - **Build folders of Rust, .NET, Java and Python projects** — Developer now lists `target`, `bin`, `obj`, `build`, `.gradle`, `.venv` and `venv` folders next to `node_modules`, with the type of project and the command that rebuilds them. A folder is listed only when its content proves that a build tool made it, never for its name alone. Folders that may also hold something of yours, such as a .NET `bin` folder or finished Android apps, are marked "Check first" and are kept for undo.
 - **Duplicate files** — Clean up → Duplicate files finds files of 10 MB or more that you have more than once, by comparing their whole content. It searches your personal folders and the large files of the last scan, and only when you ask. Nothing is ticked for you, one copy always stays, and Dust checks that copy again right before it deletes the others. Deleted copies are kept for undo. Synced folders such as OneDrive, programs and projects are left out.
+- **A version for Windows 11 on ARM64**, with its own installer. The installers are now named after the processor they are for: `x64` for Intel and AMD, `arm64` for ARM. Installed copies are offered the right one when they update.
+- **What a scan could not read** — the results say how many places on the drive could not be read, so you know their sizes are missing. They also say when the Recycle Bin could not be checked.
+- **Replaced program versions** — an older version of a program next to a newer one is listed for your information when nothing Dust can read points to it any more. It cannot be ticked, is in no total, and Dust does not delete it.
+
+### Changed
+
+- **Folders that a cloud service keeps the same on your devices are left alone**, whatever the service is called: Windows marks them, and Dust checks that mark in the scan and again right before deleting. Deleting there could delete the files on your other devices too.
+- Dust asks Windows directly for the type of a drive, the Recycle Bin and your folders, so these also work where PowerShell is blocked or slow.
+- Saved scans keep working, but Dust asks for a new scan because the rules changed.
 
 ### Fixed
 
+- **A drive that cannot be read no longer looks like an empty one.** The scan finished with 0 bytes; now it says that the drive could not be read and keeps your last results. A drive that refuses one way of listing folders is read in another way.
+- **Files that Windows stores in a special way are counted**, such as those of cloud services and deduplicated drives. They were skipped as if they were links. Files whose content is only in the cloud count as 0 bytes, and scanning does not download them.
 - **Cleaning a project no longer includes projects inside it.** Only the folders of the projects you tick are cleaned, and a project you chose to keep stays out even when the one around it is cleaned.
+
+### Not tested yet
+
+- The tests ran on Windows 11 (x64 and ARM64) and on Windows Server 2022 and 2025, but not on Windows 10, and not with a OneDrive folder that is signed in. The ARM64 installer itself has not been tried on an ARM64 PC.
 
 ## [2.1.0] - 2026-12-23
 
