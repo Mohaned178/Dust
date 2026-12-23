@@ -54,7 +54,7 @@ export interface SnapshotMatch {
 }
 
 export type SnapshotFindingKind =
-  'curated-leftover' | 'app-matched' | 'app-leftover' | 'unrecognized' | 'virtual-disk' | 'old-windows';
+  'curated-leftover' | 'app-matched' | 'app-leftover' | 'unrecognized' | 'virtual-disk' | 'old-windows' | 'old-version';
 
 export interface SnapshotFinding {
   path: string;
@@ -207,7 +207,8 @@ function isSnapshotFinding(value: unknown): boolean {
       value.kind === 'app-leftover' ||
       value.kind === 'unrecognized' ||
       value.kind === 'virtual-disk' ||
-      value.kind === 'old-windows') &&
+      value.kind === 'old-windows' ||
+      value.kind === 'old-version') &&
     (value.grade === 'safe' || value.grade === 'review') &&
     typeof value.label === 'string' &&
     typeof value.reason === 'string'

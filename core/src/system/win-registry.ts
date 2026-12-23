@@ -284,6 +284,63 @@ export function listRegistrySubkeys(hive: RegistryHive, path: string): string[] 
   return withKey(hive, path, readAllSubkeys);
 }
 
+/** Like withKey, but a key that may not be read is not taken for a missing one. */
+function withKeyOrThrow<T>(hive: RegistryHive, path: string, read: (api: RegistryApi, key: number) => T): T | null {
+  const api = loadApi();
+  const result = [0];
+  const status = api.open(HIVES[hive], path, 0, KEY_READ | KEY_WOW64_64KEY, result);
+  if (status === ERROR_FILE_NOT_FOUND || status === ERROR_PATH_NOT_FOUND) return null;
+  if (status !== ERROR_SUCCESS) throw new Error(`RegOpenKeyExW failed for ${hive}\\${path} (${status})`);
+  const key = Number(result[0]);
+  try {
+    return read(api, key);
+  } finally {
+    api.close(key);
+  }
+}
+
+/** Like readRegistryValues: null only when the key is missing. Throws when it cannot be read. */
+export function readRegistryValuesStrict(hive: RegistryHive, path: string): Map<string, RegistryValue> | null {
+  return withKeyOrThrow(hive, path, readAllValues);
+}
+
+/**
+ * Like listRegistrySubkeys, for keys with many thousands below them: `pause` is awaited between groups of names. Null only
+ * when the key is missing; throws when it cannot be read.
+ */
+export async function listRegistrySubkeysPaced(
+  hive: RegistryHive,
+  path: string,
+  pause: () => Promise<void>,
+): Promise<string[] | null> {
+  const api = loadApi();
+  const result = [0];
+  const status = api.open(HIVES[hive], path, 0, KEY_READ | KEY_WOW64_64KEY, result);
+  if (status === ERROR_FILE_NOT_FOUND || status === ERROR_PATH_NOT_FOUND) return null;
+  if (status !== ERROR_SUCCESS) throw new Error(`RegOpenKeyExW failed for ${hive}\\${path} (${status})`);
+  const key = Number(result[0]);
+  try {
+    const names: string[] = [];
+    let capacity = queryInfo(api, key).maxSubKeyChars + 1;
+    for (let index = 0; ;) {
+      if (index % 256 === 0) await pause();
+      const name = Buffer.alloc(capacity * 2);
+      const length = [capacity];
+      const read = api.enumKey(key, index, name, length, null, null, null, null);
+      if (read === ERROR_NO_MORE_ITEMS) return names;
+      if (read === ERROR_MORE_DATA) {
+        capacity = Math.max(capacity * 2, Number(length[0]) + 1);
+        continue;
+      }
+      if (read !== ERROR_SUCCESS) throw new Error(`RegEnumKeyExW failed (${read})`);
+      names.push(name.toString('utf16le', 0, Number(length[0]) * 2));
+      index += 1;
+    }
+  } finally {
+    api.close(key);
+  }
+}
+
 /** PowerShell's `[string]$value`: arrays are joined with a space. */
 export function registryValueToString(value: RegistryValue | undefined): string {
   if (value === undefined) return '';

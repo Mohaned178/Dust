@@ -95,6 +95,7 @@ const NOTE_TEXT: Record<SpaceNote['kind'], string> = {
   'virtual-disk':
     'Virtual disks. Each holds a whole system, such as Linux or a virtual machine. They grow, but do not shrink by themselves when files in them are deleted.',
   'old-windows': 'Left by a Windows upgrade. Windows can remove them for you.',
+  'old-version': 'Older program versions with a newer one next to them. For your information only.',
 };
 
 /** A large thing Dust does not offer. A disk says how much of it is empty, read from the disk itself. */
@@ -121,7 +122,10 @@ function NoteRow({ root, note, onOpen }: { root: string; note: SpaceNote; onOpen
       className="dur-faster flex w-full items-center gap-3 px-4 py-1.5 text-left text-body -outline-offset-2 transition-colors hover:bg-surface-hover"
     >
       <span className="min-w-0 flex-1">
-        <span className="block truncate">{leafOf(path)}</span>
+        <span className="block truncate">
+          {kind === 'old-version' ? path.split('\\').slice(-2).join('\\') : leafOf(path)}
+        </span>
+        {note.reason ? <span className="block text-caption text-ink-2">{note.reason}</span> : null}
         {empty > 0 ? <span className="block text-caption text-ink-2">{formatBytes(empty)} of it is empty</span> : null}
       </span>
       <span className="shrink-0 tabular-nums">{formatBytes(bytes)}</span>
@@ -154,6 +158,7 @@ function Overview({
   onWindowsFiles: () => void;
   onShrink: (path: string) => void;
 }) {
+  const api = useApi();
   return (
     <div className="flex flex-col">
       {total === null || free === null ? null : (
@@ -219,8 +224,8 @@ function Overview({
       </section>
       {notes.length === 0 ? null : (
         <section className="flex flex-col gap-1 border-t border-border py-4">
-          <h2 className="px-4 text-body font-semibold">Large, but not for Dust to delete</h2>
-          {(['virtual-disk', 'old-windows'] as const).map((kind) => {
+          <h2 className="px-4 text-body font-semibold">Not for Dust to delete</h2>
+          {(['virtual-disk', 'old-windows', 'old-version'] as const).map((kind) => {
             const same = notes.filter((note) => note.kind === kind);
             if (same.length === 0) return null;
             return (
@@ -232,7 +237,11 @@ function Overview({
                       <NoteRow
                         root={root}
                         note={note}
-                        onOpen={() => (kind === 'virtual-disk' ? onShrink(note.path) : onWindowsFiles())}
+                        onOpen={() => {
+                          if (kind === 'virtual-disk') onShrink(note.path);
+                          else if (kind === 'old-windows') onWindowsFiles();
+                          else void api.revealPath(note.path).catch(() => {});
+                        }}
                       />
                     </li>
                   ))}

@@ -1,6 +1,9 @@
 import { basename, dirname, join } from 'node:path';
 import type { TreeNode } from '../../model/tree';
 import { matchInstalledApp } from '../../system/installed-apps';
+import { personalFolders } from '../../system/known-folders';
+import { createReferenceReader } from '../../system/references';
+import type { ReferenceReader } from '../../system/references';
 import type { MatchAbout } from '../about';
 import type { CacheFinding } from '../findings';
 import { createManagedCheck, projectFolders } from '../managed';
@@ -25,6 +28,7 @@ import { Look, sample } from './look';
 import { createPlaces, placeOf } from './places';
 import type { Place } from './places';
 import { extensionOf, isKeptFolder, signInHeader, signInName, splitWords } from './signs';
+import { findSuperseded } from './superseded';
 
 // Finds what can be removed by what it is, not by which program made it. Nothing here may name a program: the test
 // "names no program" checks that. The scan gives cheap candidates; each is then looked at on the disk, within limits.
@@ -56,6 +60,10 @@ export interface DetectOptions {
   personalFolders?: readonly string[];
   /** Called for each match as it is found. Must be cheap. */
   onMatch?: (match: DetectedMatch) => void;
+  /** Where to look up what still uses an older version of a program. */
+  references?: ReferenceReader;
+  /** Told why a folder with a newer version beside it is not listed. */
+  onVersionSkipped?: (path: string, reason: string) => void;
 }
 
 export type DetectedMatch = RuleMatch & { ruleId: string; category: CategoryId };
@@ -279,15 +287,35 @@ export async function detectRemovable(
     offer(file.path, stat.size, verdict, { files: 1, newestMs: stat.mtimeMs }, folder);
   }
 
+  // Older versions of programs are only reported, so they join the findings and never the matches.
+  const replaced = await findSuperseded(ctx, {
+    now,
+    minBytes: options.minBytes ?? MIN_BYTES,
+    places,
+    userProfile: env.userProfile,
+    references:
+      options.references ?? createReferenceReader(env, desktops(options.personalFolders ?? personalFolders())),
+    excluded: (path) => taken.has(path.toLowerCase()) || isNeverOffered(path, env),
+    onSkipped: options.onVersionSkipped,
+  });
+
   // What was found inside a folder that is offered as a whole, or offered in part, needs no note of its own.
   const offered = matches.map((match) => match.path.toLowerCase());
+  const notes = findings
+    .filter((finding) => !offered.some((path) => path.startsWith(`${finding.path.toLowerCase()}\\`)))
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, MAX_FINDINGS);
+  const versions = new Set(replaced.map((finding) => finding.path.toLowerCase()));
   return {
     matches: matches.sort((a, b) => a.path.localeCompare(b.path)),
-    findings: findings
-      .filter((finding) => !offered.some((path) => path.startsWith(`${finding.path.toLowerCase()}\\`)))
-      .sort((a, b) => b.bytes - a.bytes)
-      .slice(0, MAX_FINDINGS),
+    // One note per folder; that it was replaced says more than any other.
+    findings: [...notes.filter((finding) => !versions.has(finding.path.toLowerCase())), ...replaced],
   };
+}
+
+/** Where the Desktop really is, when it was moved. Other personal folders are not searched for shortcuts. */
+function desktops(personal: readonly string[]): string[] {
+  return personal.filter((path) => /\\desktop$/i.test(path));
 }
 
 /** The endings say nothing about a web cache or a file named by a hash, so those are not read for them. */

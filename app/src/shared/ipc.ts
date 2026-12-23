@@ -212,7 +212,9 @@ export interface ResultsSummaryState extends ResultsCategoriesState {
 export interface SpaceNote {
   path: string;
   bytes: number;
-  kind: 'virtual-disk' | 'old-windows';
+  kind: 'virtual-disk' | 'old-windows' | 'old-version';
+  /** What was found out about this one, in words. */
+  reason?: string;
 }
 
 export type WindowsPart = 'updates' | 'drivers' | 'previous-windows';

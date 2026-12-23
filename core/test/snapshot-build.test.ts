@@ -100,7 +100,7 @@ describe('buildSnapshot', () => {
 
     expect(snapshot).toMatchObject({
       schemaVersion: 2,
-      rulesVersion: '6',
+      rulesVersion: '7',
       root: fixture.root,
       status: 'complete',
       cleanedAt: 1500,

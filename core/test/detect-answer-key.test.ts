@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { detectRemovable } from '../src/rules/detect';
+import { readBeside, readShortcuts } from '../src/system/references';
 import type { DetectedMatch } from '../src/rules/detect';
 import type { RuleEnv } from '../src/rules/paths';
 import { Fixture } from './fixtures';
@@ -191,6 +192,51 @@ describe('the answer key', () => {
     env = profileEnv(fixture);
   });
   afterEach(() => fixture.cleanup());
+
+  it('lists only a version that was replaced, and none that may still be in use', async () => {
+    const program: Make = all(one('run.exe', 'MZ', 90), one('lib/core.dll', 'MZ', 90));
+    const versions = (parent: string, ...names: string[]): void => {
+      for (const name of names) program(fixture, `${parent}/${name}`);
+    };
+    // Runtimes that programs choose from, stores of packages, downloads and builds for two processors.
+    versions('user/.dotnet/shared/Acme.Runtime', '8.0.1', '8.0.4');
+    versions(`${LOCAL}/Store/packages/acme.library`, '12.0.1', '13.0.3');
+    versions(`${LOCAL}/Kit/downloads`, 'setup 1', 'setup 2');
+    versions(`${LOCAL}/Fetcher/browsers`, 'engine-1091', 'engine-1105');
+    versions(`${LOCAL}/Twin`, '1.2.0-x64', '1.2.0-x86');
+    // One version written down beside it.
+    versions(`${LOCAL}/Pinned`, 'app-2.0.0', 'app-2.1.0');
+    put(fixture, `${LOCAL}/Pinned/settings.json`, '{"use":"app-2.0.0"}', 90);
+    // A program that was updated: only the launcher and the new one are referred to.
+    versions(`${LOCAL}/Updated`, 'app-1.0.0', 'app-1.0.1');
+    put(fixture, 'menu/Updated.lnk', `\0${join(fixture.root, LOCAL, 'Updated', 'Update.exe')}\0`);
+    // These have a starter in a shortcut too, so only their own sign keeps them.
+    put(fixture, 'menu/Twin.lnk', `\0${join(fixture.root, LOCAL, 'Twin', 'start.exe')}\0`);
+    put(fixture, 'menu/Pinned.lnk', `\0${join(fixture.root, LOCAL, 'Pinned', 'start.exe')}\0`);
+
+    const ctx = await scannedContext(fixture, []);
+    const kept = new Map<string, string>();
+    const result = await detectRemovable(ctx, env, {
+      onVersionSkipped: (path, reason) => kept.set(path.slice(fixture.root.length + 1).replaceAll('\\', '/'), reason),
+      now: () => Date.now() + 60 * 24 * 60 * 60 * 1000,
+      minBytes: 1,
+      personalFolders: [],
+      references: {
+        machine: async () => [await readShortcuts([{ path: join(fixture.root, 'menu'), depth: 1 }])],
+        beside: (folder) => readBeside(folder),
+      },
+    });
+    const listed = result.findings.filter((finding) => finding.kind === 'old-version').map((finding) => finding.path);
+    expect(listed).toEqual([join(fixture.root, LOCAL, 'Updated', 'app-1.0.0')]);
+    expect(result.matches.filter((match) => listed.includes(match.path))).toEqual([]);
+    // Each for its own reason, so that none passes because something else was missing.
+    const unused = 'nothing refers to the newer version either, so all of them may be in use';
+    expect(Object.fromEntries(kept)).toEqual({
+      'user/.dotnet/shared/Acme.Runtime/8.0.1': unused,
+      [`${LOCAL}/Store/packages/acme.library/12.0.1`]: unused,
+      [`${LOCAL}/Pinned/app-2.0.0`]: 'a settings file beside it names it',
+    });
+  });
 
   async function detect(entries: ReadonlyArray<readonly [string, Make]>): Promise<DetectedMatch[]> {
     for (const [rel, make] of entries) make(fixture, rel);

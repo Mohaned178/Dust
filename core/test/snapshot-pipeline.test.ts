@@ -135,7 +135,7 @@ describe('snapshot pipeline (scan, classify, rule, clean, persist)', () => {
     expect(typeof core.listFixedVolumes).toBe('function');
     expect(typeof core.SnapshotCorruptError).toBe('function');
     expect(core.SNAPSHOT_SCHEMA_VERSION).toBe(2);
-    expect(core.RULES_VERSION).toBe('6');
+    expect(core.RULES_VERSION).toBe('7');
     expect(typeof core.parseSnapshot).toBe('function');
   });
 });

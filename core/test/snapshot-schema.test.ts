@@ -107,6 +107,20 @@ describe('parseSnapshot', () => {
     expect(() => parseSnapshot(JSON.stringify(badAllocated))).toThrow(SnapshotCorruptError);
   });
 
+  it('keeps a note about a replaced program version', () => {
+    const snapshot = validSnapshot();
+    const note = {
+      path: 'C:\\a\\app-1.0.0',
+      bytes: 1,
+      kind: 'old-version',
+      grade: 'review',
+      label: 'a',
+      reason: 'r',
+    } as const;
+    snapshot.findings = [note];
+    expect(parseSnapshot(JSON.stringify(snapshot)).findings).toEqual([note]);
+  });
+
   it('accepts a full project record', () => {
     const project: ProjectRecord = {
       path: 'F:\\p',

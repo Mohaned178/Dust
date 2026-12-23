@@ -1629,8 +1629,12 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         : loaded?.kind === 'ok'
           ? (loaded.snapshot.findings ?? [])
           : [];
-    return findings.flatMap(({ path, bytes, kind }): SpaceNote[] => {
+    return findings.flatMap(({ path, bytes, kind, reason }): SpaceNote[] => {
       if (kind === 'old-windows') return [{ path, bytes, kind }];
+      if (kind === 'old-version') {
+        // It may have been removed by its program since the scan.
+        return lstatSync(path, { throwIfNoEntry: false }) === undefined ? [] : [{ path, bytes, kind, reason }];
+      }
       if (kind !== 'virtual-disk') return [];
       // A disk may have been shrunk, or have grown, since the scan.
       const now = lstatSync(path, { throwIfNoEntry: false });
