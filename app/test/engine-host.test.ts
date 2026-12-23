@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { AggregateTree, SnapshotStore, buildSnapshot, volumeRootOf } from '@dust/core';
+import { AggregateTree, HoldingStore, SnapshotStore, buildSnapshot, volumeRootOf } from '@dust/core';
 import type {
   InstalledAppsSnapshot,
   ProjectOptions,
@@ -12,9 +12,13 @@ import type {
 } from '@dust/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scopeRules, snapshotRules } from '../src/main/host/cleanup';
+import type { DuplicateTools } from '../src/main/host/duplicates';
+import { createHoldingService } from '../src/main/host/holding-host';
+import { registerIpcHandlers } from '../src/main/ipc';
 import { createEngineHost } from '../src/main/host/engine-host';
 import { CATEGORY_ORDER } from '../src/shared/categories';
-import type { ScanEvent } from '../src/shared/ipc';
+import { IPC } from '../src/shared/ipc';
+import type { CleanPreview, ScanEvent } from '../src/shared/ipc';
 import { FakeSession, emptyScanResult, nextEvent } from './fakes';
 import { TempTree } from './fixtures';
 
@@ -1398,6 +1402,185 @@ describe('createEngineHost', () => {
     expect(acknowledged.ok).toBe(true);
     if (!acknowledged.ok) return;
     expect(acknowledged.report.items[0]?.status).toBe('already-gone');
+  });
+
+  describe('duplicate copies', () => {
+    const rootOf = (): string => volumeRootOf(tree.root)!;
+    const stamp = (path: string) => ({ path, modifiedMs: lstatSync(path).mtimeMs });
+
+    async function setup(options: { holding?: boolean; listed?: boolean } = {}) {
+      const paths = ['a', 'b', 'c'].map((name) => tree.file(`profile/Documents/${name}.bin`, '12345'));
+      const holding = new HoldingStore({
+        manifestDir: join(storeTree.root, 'holding'),
+        systemHoldingRoot: join(storeTree.root, '.dust-holding'),
+      });
+      const tools: DuplicateTools = {
+        search: async () => ({
+          groups: [{ id: 'hash', bytes: 5, files: paths.map(stamp) }],
+          files: 3,
+          skipped: 0,
+          stopped: false,
+        }),
+        unchanged: (file, bytes) => {
+          const stat = lstatSync(file.path, { throwIfNoEntry: false });
+          return stat !== undefined && stat.size === bytes && stat.mtimeMs === file.modifiedMs;
+        },
+        personalFolders: () => [],
+        syncedFolders: () => [],
+      };
+      const listed: Rule = {
+        id: 'large-files',
+        category: 'large-files',
+        title: 'Large files',
+        action: { kind: 'delete-path' },
+        match: () => [
+          {
+            path: paths[0]!,
+            bytes: 5,
+            grade: 'review',
+            recovery: { kind: 'junk', reason: 'fixture' },
+            evidence: 'fixture',
+          },
+        ],
+      };
+      const host = createEngineHost({
+        store,
+        pool: false,
+        env: ruleEnvFor(tree.root),
+        listVolumes: volumeList,
+        getVolumeUsage: () => [],
+        createRules: () => (options.listed ? [listed] : []),
+        listInstalledApps: async () => ({ apps: [], trusted: true }),
+        duplicateTools: tools,
+        // A scan of the whole drive, as in the app, without reading it.
+        createSession: () => ({ start: async () => emptyScanResult(rootOf(), 'complete'), cancel: () => {} }),
+        ...(options.holding === false ? {} : { holding }),
+      });
+      if (options.listed) {
+        const finished = nextEvent(host, 'finished');
+        await host.startAnalyze(rootOf());
+        await finished;
+      }
+      expect(await host.duplicates.find(rootOf())).toMatchObject({ ok: true });
+      const preview = (selected: string[]) =>
+        host.previewClean({ scope: 'duplicates', root: rootOf(), paths: selected });
+      const plan = async (selected: string[]): Promise<CleanPreview> => {
+        const made = await preview(selected);
+        if (!made.ok) throw new Error(made.reason);
+        return made.preview;
+      };
+      const clean = (made: CleanPreview) =>
+        host.executeClean({
+          cleanId: 'c',
+          planId: made.planId,
+          acknowledge: made.items.map((item) => item.path),
+        });
+      const kept = () => host.duplicates.state(rootOf()).result!.groups.flatMap((group) => group.files);
+      return { host, holding, paths, preview, plan, clean, kept };
+    }
+
+    it('are held, say which copy stays, leave the kept result and come back with Undo', async () => {
+      const { host, holding, paths, plan, clean, kept } = await setup();
+      const [a, b, c] = paths as [string, string, string];
+      const made = await plan([b.toUpperCase()]);
+      expect(made.items).toMatchObject([
+        {
+          path: b,
+          ruleId: 'duplicate-files',
+          category: 'large-files',
+          grade: 'review',
+          adminRequired: false,
+          recovery: { kind: 'junk', text: `An identical copy stays at ${a}` },
+        },
+      ]);
+      const cleaned = await clean(made);
+      if (!cleaned.ok) throw new Error(cleaned.reason);
+      expect(cleaned.report).toMatchObject({ heldBytes: 5, deletedBytes: 0, items: [{ status: 'done' }] });
+      expect([a, b, c].map((path) => existsSync(path))).toEqual([true, false, true]);
+      expect(kept().map((file) => file.path)).toEqual([a, c]);
+
+      const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>();
+      const off = registerIpcHandlers(
+        { handle: (channel, listener) => void handlers.set(channel, listener) },
+        host,
+        { send: () => {} },
+        { revealPath: async () => {}, relaunchElevated: async () => 'failed' },
+        undefined,
+        null,
+        createHoldingService({
+          store: holding,
+          preferences: { getHoldRetentionDays: () => 3, setHoldRetentionDays: () => ({ ok: true }) },
+        }),
+      );
+      await handlers.get(IPC.holdingUndo)!({}, cleaned.report.holdSessionId);
+      off();
+      expect(existsSync(b)).toBe(true);
+      expect(host.duplicates.state(rootOf()).result).toBeNull();
+    });
+
+    it('drop a group once it has one file left', async () => {
+      const { paths, plan, clean, kept } = await setup();
+      await clean(await plan([paths[0]!, paths[1]!]));
+      expect(kept()).toEqual([]);
+    });
+
+    it('never take every copy, or a path the search did not find', async () => {
+      const { paths, preview, plan } = await setup();
+      expect(await preview(paths)).toMatchObject({ ok: false, reason: 'empty-selection' });
+      const other = tree.file('profile/Documents/other.bin', '12345');
+      expect(await preview([other])).toMatchObject({ ok: false, reason: 'empty-selection' });
+      const made = await plan([paths[0]!, other]);
+      expect(made.items.map((item) => item.path)).toEqual([paths[0]]);
+      expect(made.refused).toEqual([{ ruleId: 'duplicate-files', path: other, reason: 'no-longer-offered' }]);
+    });
+
+    it('leave a group alone when the kept copy is gone before deleting', async () => {
+      const { paths, plan, clean } = await setup();
+      const made = await plan([paths[0]!, paths[1]!]);
+      rmSync(paths[2]!);
+      const cleaned = await clean(made);
+      expect(cleaned.ok && cleaned.report).toMatchObject({
+        heldBytes: 0,
+        deletedBytes: 0,
+        items: [
+          { status: 'failed', reason: 'no-longer-offered' },
+          { status: 'failed', reason: 'no-longer-offered' },
+        ],
+      });
+      expect(paths.slice(0, 2).map((path) => existsSync(path))).toEqual([true, true]);
+    });
+
+    it('leave a changed file alone, at preview and before deleting', async () => {
+      const { paths, plan, clean } = await setup();
+      writeFileSync(paths[0]!, 'different');
+      const made = await plan([paths[0]!, paths[1]!]);
+      expect(made.items.map((item) => item.path)).toEqual([paths[1]]);
+      writeFileSync(paths[1]!, 'different too');
+      const cleaned = await clean(made);
+      expect(cleaned.ok && cleaned.report.items).toMatchObject([{ reason: 'no-longer-offered' }]);
+      expect(paths.map((path) => existsSync(path))).toEqual([true, true, true]);
+    });
+
+    it('are refused when there is no holding area', async () => {
+      const { paths, preview } = await setup({ holding: false });
+      expect(await preview([paths[0]!])).toMatchObject({ ok: false, reason: 'failed' });
+      expect(existsSync(paths[0]!)).toBe(true);
+    });
+
+    it('leave the list of large files of the last scan too', async () => {
+      const { host, paths, plan, clean } = await setup({ listed: true });
+      const saved = () => {
+        const loaded = store.load();
+        if (loaded.kind !== 'ok') throw new Error(loaded.kind);
+        return loaded.snapshot;
+      };
+      expect(saved().categories).toMatchObject([{ ruleId: 'large-files', bytes: 5, items: 1 }]);
+      await clean(await plan([paths[0]!]));
+      expect(saved().matches).toEqual([]);
+      expect(saved().categories).toMatchObject([{ ruleId: 'large-files', bytes: 0, items: 0 }]);
+      const large = host.getResultCategories(rootOf()).categories.find((row) => row.category === 'large-files');
+      expect(large).toMatchObject({ bytes: 0 });
+    });
   });
 
   describe('items that need an administrator', () => {

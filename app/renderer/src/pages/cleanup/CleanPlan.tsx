@@ -96,7 +96,11 @@ function PlanItem({ item, owner }: { item: CleanItemPreview; owner: ItemOwner })
       </div>
       <span className="font-mono text-caption break-all text-ink-2">{item.path}</span>
       <span className="text-caption text-ink-2">
-        {item.about === undefined ? item.evidence : explain({ ...item, owner }).after}
+        {item.ruleId === 'duplicate-files'
+          ? item.recovery.text
+          : item.about === undefined
+            ? item.evidence
+            : explain({ ...item, owner }).after}
       </span>
       {item.recovery.kind === 'regenerate' ? (
         <div className="flex items-center gap-2 text-caption text-ink-2">
@@ -257,7 +261,11 @@ function RefusedItems({ refused }: { refused: CleanPreview['refused'] }) {
         {refused.map((entry) => (
           <li key={`${entry.ruleId}:${entry.path}`} className="flex flex-col text-caption text-ink-2">
             <span className="font-mono break-all">{entry.path}</span>
-            <span>{refusedReasonText(entry.reason)}</span>
+            <span>
+              {entry.ruleId === 'duplicate-files' && entry.reason === 'no-longer-offered'
+                ? 'Left alone. It changed or is gone, or no unchanged copy would stay.'
+                : refusedReasonText(entry.reason)}
+            </span>
           </li>
         ))}
       </ul>
@@ -320,7 +328,9 @@ export function CleanPlan({
       />
       <RefusedItems refused={preview.refused} />
       <p className="text-caption text-ink-2">
-        {preview.source === 'targeted' ? (
+        {preview.items.every((item) => item.ruleId === 'duplicate-files') ? (
+          'Each copy is checked again right before it is deleted.'
+        ) : preview.source === 'targeted' ? (
           'Sizes were measured just now.'
         ) : (
           <>

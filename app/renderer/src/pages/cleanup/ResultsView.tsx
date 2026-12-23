@@ -384,6 +384,13 @@ export function ResultsView({ root, category }: ResultsViewProps) {
     );
   }
 
+  // A search for duplicates reads your folders itself, so it needs no scan.
+  const duplicatesLink = (
+    <Button variant="subtle" onClick={() => navigate('cleanup', { view: 'duplicates', root })}>
+      Duplicate files
+    </Button>
+  );
+
   if (data.source === 'empty') {
     return (
       <div className={PAGE}>
@@ -400,6 +407,7 @@ export function ResultsView({ root, category }: ResultsViewProps) {
             }
           />
         </Card>
+        <div className="mt-3 flex gap-2">{duplicatesLink}</div>
       </div>
     );
   }
@@ -422,18 +430,16 @@ export function ResultsView({ root, category }: ResultsViewProps) {
       {windowsRoot === null || windowsRoot.toLowerCase() !== root.toLowerCase() ? null : (
         <Button variant="subtle" onClick={openWindowsFiles}>
           Windows files
-          <ChevronRightIcon className="size-4" aria-hidden="true" />
         </Button>
       )}
       {developer !== undefined && developer.bytes > 0 ? (
         <Button variant="subtle" onClick={() => navigate('developer', { root })}>
           Developer projects {formatBytes(developer.bytes)}
-          <ChevronRightIcon className="size-4" aria-hidden="true" />
         </Button>
       ) : null}
+      {duplicatesLink}
       <Button variant="subtle" onClick={() => navigate('cleanup', { view: 'explore', root })}>
         Explore disk
-        <ChevronRightIcon className="size-4" aria-hidden="true" />
       </Button>
     </>
   );
@@ -553,10 +559,10 @@ export function ResultsView({ root, category }: ResultsViewProps) {
             </Card>
           </>
         )}
-        {empty ? <div className="flex gap-2">{links}</div> : null}
+        {empty ? <div className="flex flex-wrap gap-2">{links}</div> : null}
       </div>
       {empty ? null : (
-        <div className="flex shrink-0 items-center gap-2 py-3">
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 py-3">
           <div className="mr-auto min-w-0">
             <p className="text-body" aria-live="polite">
               {totals.items === 0 ? (

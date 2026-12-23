@@ -5,6 +5,7 @@ import {
   cleanFraction,
   isHeld,
   needsAcknowledgement,
+  resultStatusText,
 } from '../../../renderer/src/lib/clean';
 import type { CleanItemPreview } from '../../../src/shared/ipc';
 import { makeCleanPreview, makeCleanReport } from '../../renderer/fakes';
@@ -62,6 +63,12 @@ describe('what a clean does', () => {
     const unknown = [1, 2].map((id) => ({ ...safeItem, path: `C:\\${id}`, bytes: 0 }));
     const done = { ...makeCleanReport().items[0]!, path: 'C:\\1' };
     expect(cleanFraction(unknown, [done], null)).toBe(0.5);
+  });
+
+  it('says why a duplicate was left alone', () => {
+    const item = { ...makeCleanReport().items[0]!, status: 'failed' as const, reason: 'no-longer-offered' as const };
+    expect(resultStatusText({ ...item, ruleId: 'duplicate-files' })).toMatch(/no unchanged copy would stay/);
+    expect(resultStatusText(item)).toMatch(/nothing here to clean/);
   });
 
   it('explains refusals without jargon', () => {

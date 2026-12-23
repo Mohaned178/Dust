@@ -120,6 +120,9 @@ function reasonText(reason: CleanItemReason): string {
 }
 
 export function resultStatusText(item: CleanItemResult): string {
+  if (item.ruleId === 'duplicate-files' && item.reason === 'no-longer-offered') {
+    return 'Left alone. It changed or is gone, or no unchanged copy would stay.';
+  }
   if (item.reason !== undefined) return reasonText(item.reason);
   if (item.status === 'partial') {
     if (item.skippedLocked === 0) return 'Partly cleaned. Some of it could not be deleted, so it was left.';

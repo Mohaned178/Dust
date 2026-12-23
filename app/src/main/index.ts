@@ -38,7 +38,7 @@ import { createHoldingService } from './host/holding-host';
 import { createWindowsCleanup } from './host/windows-cleanup';
 import { reportSamples } from './host/instrument';
 import { createFilePublisherLoader, createStartupService } from './host/startup';
-import { resolveWorkerPath } from './paths';
+import { resolveDuplicatesWorkerPath, resolveWorkerPath } from './paths';
 import { VolumeSnapshotStore } from './host/volume-store';
 import { hardenWebContents, installSessionSecurity } from './security';
 import {
@@ -321,6 +321,8 @@ function startDust(): void {
         store,
         streamLiveRows: false,
         workerPath: resolveWorkerPath(__dirname),
+        duplicatesWorkerPath: resolveDuplicatesWorkerPath(__dirname),
+        dataDir: userDataDir,
         nativeScannerPath: app.isPackaged
           ? join(process.resourcesPath, 'native', 'dust-scan.exe')
           : join(app.getAppPath(), '..', 'core', 'native', 'bin', 'win32-x64', 'dust-scan.exe'),

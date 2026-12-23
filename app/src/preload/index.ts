@@ -7,6 +7,8 @@ import type {
   DiskCheckResult,
   DiskShrinkProgress,
   DiskShrinkResult,
+  DuplicatesState,
+  FindDuplicatesResult,
   CleanExecuteRequest,
   CleanExecuteResult,
   CleanPreviewRequest,
@@ -68,6 +70,9 @@ const api: DustApi = {
   stopDiskShrink: () => ipcRenderer.invoke(IPC.diskShrinkStop) as Promise<void>,
   inspectItem: (root: string, path: string) =>
     ipcRenderer.invoke(IPC.itemInspect, root, path) as Promise<InspectItemResult>,
+  findDuplicates: (root: string) => ipcRenderer.invoke(IPC.duplicatesFind, root) as Promise<FindDuplicatesResult>,
+  getDuplicates: (root: string) => ipcRenderer.invoke(IPC.duplicatesGet, root) as Promise<DuplicatesState>,
+  stopDuplicates: () => ipcRenderer.invoke(IPC.duplicatesStop) as Promise<void>,
   getAppIcons: (appIds: string[]) => ipcRenderer.invoke(IPC.appIconsGet, appIds) as Promise<Record<string, string>>,
   revealPath: (path: string) => ipcRenderer.invoke(IPC.revealPath, path) as Promise<void>,
   previewClean: (request: CleanPreviewRequest) =>

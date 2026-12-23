@@ -1,3 +1,4 @@
+import type { DuplicateSearchResult } from '@dust/core';
 import type {
   CategorySummaryRow,
   CleanPreview,
@@ -561,6 +562,33 @@ export function makeInspection(overrides: Partial<ItemInspection> = {}): ItemIns
   };
 }
 
+export function makeDuplicateResult(overrides: Partial<DuplicateSearchResult> = {}): DuplicateSearchResult {
+  const MB = 1024 ** 2;
+  const file = (path: string, day: number) => ({ path, modifiedMs: Date.UTC(2026, 0, day) });
+  return {
+    groups: [
+      {
+        id: 'video',
+        bytes: 200 * MB,
+        files: [
+          file('C:\\Users\\x\\Videos\\trip.mp4', 3),
+          file('C:\\Users\\x\\Desktop\\trip.mp4', 2),
+          file('C:\\Users\\x\\Downloads\\trip (1).mp4', 1),
+        ],
+      },
+      {
+        id: 'image',
+        bytes: 50 * MB,
+        files: [file('C:\\Users\\x\\Pictures\\disk.iso', 5), file('C:\\Users\\x\\Downloads\\disk.iso', 4)],
+      },
+    ],
+    files: 12,
+    skipped: 0,
+    stopped: false,
+    ...overrides,
+  };
+}
+
 export function makeApi(overrides: Partial<DustApi> = {}): DustApi {
   return {
     getDashboard: async () => makeDashboardState(),
@@ -602,6 +630,9 @@ export function makeApi(overrides: Partial<DustApi> = {}): DustApi {
     shrinkDisk: async () => ({ ok: false, reason: 'failed' }),
     getDiskShrink: async () => null,
     stopDiskShrink: async () => {},
+    findDuplicates: async () => ({ ok: true, result: makeDuplicateResult() }),
+    getDuplicates: async () => ({ running: null, result: null }),
+    stopDuplicates: async () => {},
     getAppIcons: async () => ({}),
     revealPath: async () => {},
     previewClean: async () => ({ ok: true, preview: makeCleanPreview() }),

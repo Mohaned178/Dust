@@ -7,6 +7,7 @@ import { Card } from '../../ui/Card';
 import { ErrorState } from '../../ui/EmptyState';
 import { PageHeader } from '../../ui/PageHeader';
 import { Skeleton } from '../../ui/Skeleton';
+import { DuplicatesView } from '../duplicates/DuplicatesView';
 import { ResultsView } from './ResultsView';
 import { ScanView } from './ScanView';
 
@@ -92,5 +93,6 @@ function CleanupView() {
       </Suspense>
     );
   }
+  if (params?.view === 'duplicates') return <DuplicatesView key={root} root={root} />;
   return <ResultsView root={root} category={params?.view === 'results' ? params.category : undefined} />;
 }

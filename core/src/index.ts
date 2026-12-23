@@ -374,3 +374,13 @@ export type {
 export { checkDisk, shrinkDisk } from './vdisk/shrink';
 export type { DiskCheck, DiskRefusal, ShrinkResult } from './vdisk/shrink';
 export { wakeWindows } from './system/wake-windows';
+export type {
+  DuplicateFile,
+  DuplicateGroup,
+  DuplicateProgress,
+  DuplicateSearchRequest,
+  DuplicateSearchResult,
+} from './duplicates/types';
+export { isUnchangedCopy, searchDuplicates } from './duplicates/search';
+export type { DuplicateSearchOptions } from './duplicates/search';
+export { isSyncedName, syncedFolders } from './rules/never-offer';

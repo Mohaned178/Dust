@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { CleanPreview, CleanPreviewRequest, CleanReport } from '../../../../src/shared/ipc';
+import type { CleanPreview, CleanPreviewRequest, CleanReport, ItemOwner } from '../../../../src/shared/ipc';
 import { useApi } from '../../lib/api';
 import {
   acknowledgementLabel,
@@ -39,6 +39,9 @@ export interface CleanDialogProps {
   scopeNote?: string;
 }
 
+/** Copies are the user's own files, so no program is named for them. */
+const DUPLICATES: ItemOwner = { key: 'duplicates', name: 'Duplicate files', kind: 'folder', within: '' };
+
 type Step =
   | { kind: 'planning' }
   | { kind: 'plan'; preview: CleanPreview }
@@ -67,7 +70,11 @@ export function CleanDialog({ open, onClose, request, title, scopeNote }: CleanD
   const [problem, setProblem] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const owners = useOwnersStore((state) => state.owners);
-  const ownerOf = useCallback((path: string) => owners.get(path) ?? fallbackOwner(path), [owners]);
+  const copies = request.scope === 'duplicates';
+  const ownerOf = useCallback(
+    (path: string) => (copies ? DUPLICATES : (owners.get(path) ?? fallbackOwner(path))),
+    [copies, owners],
+  );
   // The first control of every step is the safe choice (Cancel, Done, Close); focus goes there as the step changes.
   const safeRef = useRef<HTMLButtonElement>(null);
   const mounted = useRef(true);

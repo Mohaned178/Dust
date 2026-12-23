@@ -76,7 +76,7 @@ describe.runIf(onWindows)('launchProgram without elevation', () => {
   afterEach(() => {
     started?.close();
     started = null;
-    if (folder !== '') rmSync(folder, { recursive: true, force: true });
+    if (folder !== '') rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     folder = '';
   });
 

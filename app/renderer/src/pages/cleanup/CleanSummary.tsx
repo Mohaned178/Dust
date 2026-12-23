@@ -120,6 +120,7 @@ export function CleanSummary({ report, items, drive, ownerOf }: CleanSummaryProp
           sessionId={report.holdSessionId}
           heldBytes={report.heldBytes}
           what="this clean"
+          restoredNote={report.scope === 'duplicates' ? 'Search again to see them in Duplicate files.' : undefined}
           onEmptied={() => refreshAfterClean(api, report.root)}
         />
       ) : null}

@@ -143,6 +143,9 @@ export function registerIpcHandlers(
   );
   registrar.handle(IPC.diskShrinkGet, () => host.disks.progress());
   registrar.handle(IPC.diskShrinkStop, () => host.disks.stop());
+  registrar.handle(IPC.duplicatesFind, (_event, root) => host.duplicates.find(typeof root === 'string' ? root : ''));
+  registrar.handle(IPC.duplicatesGet, (_event, root) => host.duplicates.state(typeof root === 'string' ? root : ''));
+  registrar.handle(IPC.duplicatesStop, () => host.duplicates.stop());
   registrar.handle(IPC.appIconsGet, (_event, appIds) => host.getAppIcons(parseStrings(appIds)));
   registrar.handle(IPC.revealPath, (_event, path) => shell.revealPath(typeof path === 'string' ? path : ''));
   registrar.handle(IPC.cleanPreview, (_event, request) => {
@@ -196,11 +199,12 @@ export function registerIpcHandlers(
     updates?.install();
   });
   registrar.handle(IPC.holdingGet, () => holding?.state() ?? EMPTY_HOLDING);
-  registrar.handle(IPC.holdingUndo, (_event, sessionId) =>
-    typeof sessionId === 'string' && holding !== null
-      ? holding.undo(sessionId)
-      : { ok: false, restored: 0, conflicts: [], failed: 0 },
-  );
+  registrar.handle(IPC.holdingUndo, (_event, sessionId) => {
+    if (typeof sessionId !== 'string' || holding === null) return { ok: false, restored: 0, conflicts: [], failed: 0 };
+    const result = holding.undo(sessionId);
+    if (result.restored > 0) host.duplicates.undone(sessionId);
+    return result;
+  });
   registrar.handle(IPC.holdingEmpty, (_event, sessionId) =>
     holding !== null && (typeof sessionId === 'string' || sessionId === null)
       ? holding.empty(sessionId)
@@ -254,7 +258,7 @@ export function parseCleanPreviewRequest(value: unknown): CleanPreviewRequest | 
     const record = value as Record<string, unknown>;
     if (record.scope === 'quick') return { scope: 'quick' };
     if (
-      (record.scope === 'dev' || record.scope === 'row') &&
+      (record.scope === 'dev' || record.scope === 'row' || record.scope === 'duplicates') &&
       typeof record.root === 'string' &&
       record.root.length > 0
     ) {

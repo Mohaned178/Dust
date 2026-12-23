@@ -11,3 +11,7 @@ export function createStorePaths(userDataDir: string): StorePaths {
 export function resolveWorkerPath(mainDir: string): string {
   return join(mainDir, 'worker.cjs');
 }
+
+export function resolveDuplicatesWorkerPath(mainDir: string): string {
+  return join(mainDir, 'duplicates-worker.cjs');
+}

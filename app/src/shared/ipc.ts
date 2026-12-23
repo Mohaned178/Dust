@@ -2,6 +2,8 @@ import type {
   AboutKind,
   ActionGrade,
   CategoryId,
+  DuplicateProgress,
+  DuplicateSearchResult,
   DisplayGrade,
   DriveType,
   ItemInspection,
@@ -35,6 +37,9 @@ export const IPC = {
   diskShrink: 'dust:disks:shrink',
   diskShrinkGet: 'dust:disks:progress',
   diskShrinkStop: 'dust:disks:stop',
+  duplicatesFind: 'dust:duplicates:find',
+  duplicatesGet: 'dust:duplicates:get',
+  duplicatesStop: 'dust:duplicates:stop',
   appIconsGet: 'dust:apps:icons',
   revealPath: 'dust:shell:reveal',
   cleanPreview: 'dust:clean:preview',
@@ -266,12 +271,14 @@ export interface ResultsSearchResult {
   total: number;
 }
 
-export type CleanScope = 'quick' | 'dev' | 'row';
+export type CleanScope = 'quick' | 'dev' | 'row' | 'duplicates';
 
 export type CleanPreviewRequest =
   | { scope: 'quick' }
   | { scope: 'dev'; root: string; paths: string[] }
-  | { scope: 'row'; root: string; paths: string[] };
+  | { scope: 'row'; root: string; paths: string[] }
+  /** Copies found by the last search for duplicates. Refused when it would take every copy of a file. */
+  | { scope: 'duplicates'; root: string; paths: string[] };
 
 export interface CleanRecovery {
   kind: 'regenerate' | 'junk';
@@ -467,6 +474,16 @@ export interface DevCleanupState {
   finishedAt: number | null;
   groups: DevGroup[];
   recentlyCleaned: RecentlyCleanedProject[];
+}
+
+export type FindDuplicatesResult =
+  { ok: true; result: DuplicateSearchResult } | { ok: false; reason: 'busy' | 'invalid-root' | 'failed' };
+
+export interface DuplicatesState {
+  /** Null when no search is running. */
+  running: { root: string; progress: DuplicateProgress } | null;
+  /** Null before the first search on this drive since Dust was started. */
+  result: DuplicateSearchResult | null;
 }
 
 export type SetPinResult = { ok: true; pins: string[] } | { ok: false; message: string };
@@ -760,6 +777,11 @@ export interface DustApi {
   stopClean(cleanId: string): Promise<void>;
   getDevCleanup(root: string): Promise<DevCleanupState>;
   setPin(path: string, pinned: boolean): Promise<SetPinResult>;
+  /** Reads files to find copies. Changes nothing. Resolves when it is done or stopped. One search at a time. */
+  findDuplicates(root: string): Promise<FindDuplicatesResult>;
+  /** What the last search found on this drive, without what was deleted since; or how far a running one is. */
+  getDuplicates(root: string): Promise<DuplicatesState>;
+  stopDuplicates(): Promise<void>;
   getStartup(): Promise<StartupListResult>;
   disableStartupEntry(id: string): Promise<StartupToggleResult>;
   enableStartupEntry(id: string): Promise<StartupToggleResult>;

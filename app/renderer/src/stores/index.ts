@@ -4,6 +4,7 @@ import { resetCleanStore } from './clean';
 import { resetCleanupStore } from './cleanup';
 import { resetDashboardStore } from './dashboard';
 import { resetDevStore } from './dev';
+import { resetDuplicatesStore } from './duplicates';
 import { resetExploreStore } from './explore';
 import { resetHoldingStore } from './holding';
 import { resetHealthStore } from './health';
@@ -21,6 +22,7 @@ export function resetAllStores(): void {
   resetCleanupStore();
   resetDashboardStore();
   resetDevStore();
+  resetDuplicatesStore();
   resetExploreStore();
   resetHealthStore();
   resetHoldingStore();

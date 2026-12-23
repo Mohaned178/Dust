@@ -7,7 +7,8 @@ export type PageId = 'home' | 'cleanup' | 'apps' | 'startup' | 'health' | 'devel
 export type CleanupParams =
   | { view: 'results'; root: string; category?: CategoryId }
   | { view: 'scan'; root: string; runId: string; usedBytes: number | null }
-  | { view: 'explore'; root: string };
+  | { view: 'explore'; root: string }
+  | { view: 'duplicates'; root: string };
 
 /** What a page may be opened with. A page without an entry takes no parameters. */
 export interface PageParams {

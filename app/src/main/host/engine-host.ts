@@ -1,5 +1,6 @@
 import { lstatSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import {
   AggregateTree,
   Cleaner,
@@ -15,6 +16,7 @@ import {
   createExternalPredicate,
   createInventoryRules,
   createNodeFsProbe,
+  HOLDING_DIR_NAME,
   defaultRecycleBinEnumeration,
   defaultRuleEnv,
   defaultWorkersForVolume,
@@ -33,6 +35,7 @@ import type {
   CacheFinding,
   CleanupPlan,
   CleanupReport as CoreCleanupReport,
+  DuplicateGroup,
   FolderRecord,
   GuardOptions,
   InstalledAppsSnapshot,
@@ -141,6 +144,8 @@ import type { CleanupEnv } from './cleanup';
 import { adminItemResults, withAdminResults } from './admin-clean';
 import type { ElevatedTasks, MachineCleanOutcome } from '../elevated/tasks';
 import { groupDevProjects, projectIdOf, projectNameOf, toDevProjects } from './dev-cleanup';
+import { DUPLICATE_RULE_ID, createDuplicateFinder, duplicateRules } from './duplicates';
+import type { DuplicateFinder, DuplicateTools } from './duplicates';
 import { createDiskShrinker } from './disk-shrink';
 import type { DiskShrinker, DiskTools } from './disk-shrink';
 import { measureDirectories } from './targeted';
@@ -155,6 +160,10 @@ export interface ScanSessionLike {
 export interface EngineHostDeps {
   store: SnapshotStoreLike;
   diskTools?: DiskTools;
+  duplicateTools?: DuplicateTools;
+  duplicatesWorkerPath?: string;
+  /** Dust's own data folder, which is never searched for duplicates. */
+  dataDir?: string;
   workerPath?: string;
   /** Where dust-scan.exe is. Without it, or when it fails, the TypeScript scanner runs. */
   nativeScannerPath?: string;
@@ -209,6 +218,7 @@ export interface EngineHost {
   inspectItem(root: string, path: string): Promise<InspectItemResult>;
   /** Shrinks virtual disks that the scan listed. */
   disks: DiskShrinker;
+  duplicates: Pick<DuplicateFinder, 'find' | 'state' | 'stop' | 'undone'>;
   getAppIcons(appIds: readonly string[]): Promise<Record<string, string>>;
   previewClean(request: CleanPreviewRequest): Promise<CleanPreviewResult>;
   executeClean(request: CleanExecuteRequest): Promise<CleanExecuteResult>;
@@ -257,6 +267,8 @@ interface PendingPlan {
   scope: CleanScope;
   root: string;
   selection: string[];
+  /** For copies: the groups the plan was made from, to look again right before deleting. */
+  groups?: DuplicateGroup[];
 }
 
 export function createEngineHost(deps: EngineHostDeps): EngineHost {
@@ -561,6 +573,43 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     return null;
   }
 
+  /** Copies come from the last search for duplicates, not from a scan. */
+  async function previewDuplicates(root: string, paths: string[]): Promise<CleanPreviewResult> {
+    // Without a holding area the cleaner would delete for good.
+    if (deps.holding === undefined) {
+      return { ok: false, reason: 'failed', message: 'Copies can only be removed when they can be undone' };
+    }
+    const found = duplicates.groups(root);
+    if (found === null) return { ok: false, reason: 'invalid-root', message: 'Search for duplicates first' };
+    const acquired = lock.acquire('quick-clean', root, now());
+    if (!acquired.ok) return { ok: false, reason: 'busy', running: acquired.holder.kind };
+    try {
+      const judged = duplicates.judge(found.groups, paths);
+      const plan = await cleaner.preview(duplicateRules(judged.accepted), {
+        root,
+        tree: new AggregateTree(),
+        markers: [],
+        probe: createNodeFsProbe(),
+      });
+      if (plan.items.length === 0) {
+        return {
+          ok: false,
+          reason: 'empty-selection',
+          message: 'Nothing to remove. One unchanged copy of each file has to stay.',
+        };
+      }
+      const groups = [...new Set(judged.accepted.map((copy) => copy.group))];
+      pendingPlans.set(plan.id, { plan, scope: 'duplicates', root, selection: [...paths], groups });
+      const preview = toCleanPreview(plan, 'live', root, Math.max(now() - found.finishedAt, 0), cleanupEnv);
+      const left = judged.refused.map((path) => ({ ruleId: DUPLICATE_RULE_ID, path, reason: 'no-longer-offered' }));
+      return { ok: true, preview: { ...preview, refused: [...preview.refused, ...left] } };
+    } catch (error) {
+      return { ok: false, reason: 'failed', message: messageOf(error) };
+    } finally {
+      lock.release();
+    }
+  }
+
   async function previewClean(request: CleanPreviewRequest): Promise<CleanPreviewResult> {
     const scope = request.scope;
     if (scope !== 'quick' && request.paths.length === 0) {
@@ -570,6 +619,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     if (volumeRootOf(lockRoot) === null) {
       return { ok: false, reason: 'invalid-root', message: `Not a drive path: ${lockRoot}` };
     }
+    if (request.scope === 'duplicates') return previewDuplicates(request.root, request.paths);
     const acquired = lock.acquire('quick-clean', lockRoot, now());
     if (!acquired.ok) return { ok: false, reason: 'busy', running: acquired.holder.kind };
     const quick = scope === 'quick';
@@ -606,7 +656,30 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     }
   }
 
-  function applyCleanupEffects(pending: PendingPlan, coreReport: CoreCleanupReport): number {
+  /** The last scan of a drive counts a removed copy under 'large-files' when it listed it there. */
+  function asScanned(root: string, coreReport: CoreCleanupReport): CoreCleanupReport {
+    const listed = new Set(largeFiles(root).map(pathKey));
+    return {
+      ...coreReport,
+      items: coreReport.items.map((item) =>
+        item.ruleId === DUPLICATE_RULE_ID && listed.has(pathKey(item.path)) ? { ...item, ruleId: 'large-files' } : item,
+      ),
+    };
+  }
+
+  function largeFiles(root: string): string[] {
+    const loaded = lastResults !== null && sameRoot(lastResults.root, root) ? null : deps.store.load(root);
+    const matches =
+      loaded === null
+        ? lastResults!.matches
+        : loaded.kind === 'ok' && sameRoot(loaded.snapshot.root, root)
+          ? loaded.snapshot.matches
+          : [];
+    return matches.flatMap((match) => (match.ruleId === 'large-files' ? [match.path] : []));
+  }
+
+  function applyCleanupEffects(pending: PendingPlan, cleanReport: CoreCleanupReport): number {
+    const coreReport = asScanned(pending.root, cleanReport);
     const loaded = deps.store.load(pending.root);
     const baseCategories: SnapshotCategory[] =
       lastRun !== null && sameRoot(lastRun.root, pending.root)
@@ -714,13 +787,22 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       if (chosen.some((item) => item.grade === 'review' && !acknowledged.has(canonicalKey(item.path)))) {
         return { ok: false, reason: 'unacknowledged-review' };
       }
-      const running = pending.plan.items.filter((item) => !adminItems.includes(item) || chosen.includes(item));
+      // Looked at again: a copy that changed, or whose last other copy went, is left alone.
+      let changed: PlanItem[] = [];
+      if (pending.groups !== undefined) {
+        const paths = pending.plan.items.map((item) => item.path);
+        const refused = new Set(duplicates.judge(pending.groups, paths).refused.map(pathKey));
+        changed = pending.plan.items.filter((item) => refused.has(pathKey(item.path)));
+      }
+      const running = pending.plan.items.filter(
+        (item) => !changed.includes(item) && (!adminItems.includes(item) || chosen.includes(item)),
+      );
       done.plannedBytes = running.reduce((sum, item) => sum + item.bytes, 0);
       let coreReport: CoreCleanupReport;
       try {
         coreReport = await cleaner.execute(request.planId, {
           acknowledge: request.acknowledge,
-          skip: adminItems.map((item) => item.path),
+          skip: [...adminItems, ...changed].map((item) => item.path),
           onStart: (item) => {
             done.itemPath = item.path;
             done.currentPath = item.path;
@@ -741,6 +823,20 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       }
       progress.flush();
       pendingPlans.delete(request.planId);
+      if (changed.length > 0) {
+        const left = changed.map((item): ItemResult => ({
+          ruleId: item.ruleId,
+          path: item.path,
+          action: item.action.kind,
+          plannedBytes: item.bytes,
+          status: 'failed',
+          deletedBytes: 0,
+          skippedLocked: 0,
+          errors: [{ path: item.path, code: 'NOT-OFFERED' }],
+        }));
+        left.forEach(reportItem);
+        coreReport = withAdminResults(coreReport, left, now());
+      }
       if (chosen.length > 0 && stop.signal.aborted) coreReport = { ...coreReport, stopped: true };
       else if (chosen.length > 0) {
         const results = adminItemResults(chosen, await cleanWithHelper(chosen));
@@ -751,6 +847,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
       const remaining = applyCleanupEffects(pending, coreReport);
       const report = toCleanReport(pending.plan, pending.scope, pending.root, coreReport, remaining);
       if (pending.scope === 'dev') recordRecentlyCleaned(pending, report, projects);
+      duplicates.cleaned(report.holdSessionId);
       emit({ type: 'cleaned', cleanId: request.cleanId, root: pending.root });
       return { ok: true, report };
     } finally {
@@ -1520,6 +1617,19 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     deps.diskTools,
   );
 
+  const duplicates = createDuplicateFinder({
+    userProfile: env.userProfile,
+    largeFiles,
+    ownFolders: (root) => [
+      deps.holding?.holdingRootFor(root) ?? join(root, HOLDING_DIR_NAME),
+      join(root, HOLDING_DIR_NAME),
+      ...(env.localAppData ? [join(env.localAppData, 'Dust')] : []),
+      ...(deps.dataDir ? [deps.dataDir] : []),
+    ],
+    workerPath: deps.duplicatesWorkerPath,
+    tools: deps.duplicateTools,
+  });
+
   function getResultsSummary(requestedRoot: string): ResultsSummaryState {
     const state = getResults(requestedRoot);
     return {
@@ -1556,6 +1666,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     prewarmTimer = null;
     active?.session.cancel();
     disks.stop();
+    duplicates.stop();
     listeners.clear();
   }
 
@@ -1571,6 +1682,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     getItemOwners,
     inspectItem,
     disks,
+    duplicates,
     getAppIcons,
     previewClean,
     executeClean,

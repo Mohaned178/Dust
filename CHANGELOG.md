@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Build folders of Rust, .NET, Java and Python projects** — Developer now lists `target`, `bin`, `obj`, `build`, `.gradle`, `.venv` and `venv` folders next to `node_modules`, with the type of project and the command that rebuilds them. A folder is listed only when its content proves that a build tool made it, never for its name alone. Folders that may also hold something of yours, such as a .NET `bin` folder or finished Android apps, are marked "Check first" and are kept for undo.
+- **Duplicate files** — Clean up → Duplicate files finds files of 10 MB or more that you have more than once, by comparing their whole content. It searches your personal folders and the large files of the last scan, and only when you ask. Nothing is ticked for you, one copy always stays, and Dust checks that copy again right before it deletes the others. Deleted copies are kept for undo. Synced folders such as OneDrive, programs and projects are left out.
 
 ### Fixed
 

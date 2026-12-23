@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useApi } from '../lib/api';
 import { formatBytes, formatCount, formatDay } from '../lib/format';
+import { useDuplicatesStore } from '../stores/duplicates';
 import { refreshHolding, useHoldingStore } from '../stores/holding';
 import { Button } from '../ui/Button';
 
@@ -41,6 +42,9 @@ export function HeldSection({
     try {
       const result = await api.undoHolding(sessionId);
       setStep({ kind: 'undone', restored: result.restored, conflicts: result.conflicts.length, failed: result.failed });
+      // Restored copies make a list of duplicates incomplete, so the backend drops it. Read what is left.
+      const duplicates = useDuplicatesStore.getState();
+      if (result.restored > 0 && duplicates.result !== null) void duplicates.load(api, duplicates.root!);
     } catch {
       setStep({
         kind: 'error',

@@ -137,7 +137,13 @@ describe('holding IPC', () => {
   }
 
   const off = () => () => {};
-  const host = { onEvent: off, onUninstallEvent: off, onStartupEvent: off } as unknown as EngineHost;
+  const undone: string[] = [];
+  const host = {
+    onEvent: off,
+    onUninstallEvent: off,
+    onStartupEvent: off,
+    duplicates: { undone: (id: string) => void undone.push(id) },
+  } as unknown as EngineHost;
   const shell = { revealPath: async () => {}, relaunchElevated: async () => 'started' as const };
 
   it('passes valid arguments through and refuses the rest', async () => {
@@ -161,6 +167,7 @@ describe('holding IPC', () => {
     expect(registrar.invoke(IPC.holdingEmpty, { all: true })).toEqual({ ok: false, freedBytes: 0, failed: 0 });
     expect(registrar.invoke(IPC.holdingRetentionSet, 7)).toMatchObject({ retentionDays: 7 });
     expect(registrar.invoke(IPC.holdingRetentionSet, '7')).toMatchObject({ retentionDays: 3 });
+    expect(undone).toEqual(['s1']);
     expect(calls).toEqual([
       ['undo', 's1'],
       ['empty', null],

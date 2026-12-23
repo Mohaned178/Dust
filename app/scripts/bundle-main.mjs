@@ -30,4 +30,9 @@ export async function bundleMain() {
     entryPoints: [join(appRoot, '..', 'core', 'src', 'scan', 'worker-entry.ts')],
     outfile: join(appRoot, 'dist', 'main', 'worker.cjs'),
   });
+  await build({
+    ...shared,
+    entryPoints: [join(appRoot, '..', 'core', 'src', 'duplicates', 'worker-entry.ts')],
+    outfile: join(appRoot, 'dist', 'main', 'duplicates-worker.cjs'),
+  });
 }
