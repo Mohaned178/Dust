@@ -101,17 +101,26 @@ export function pruneSnapshotAfterCleanup(snapshot: SnapshotData, report: Cleanu
   const projects: ProjectRecord[] = [];
   for (const entry of snapshot.projects) {
     const locations = entry.nodeModules.paths;
-    if (locations.length > 0 && locations.every((location) => isGone(location.path))) continue;
+    const paths: typeof locations = [];
     let bytes = entry.nodeModules.bytes;
     let changed = false;
     for (const location of locations) {
-      const freed = partialFreed.get(pathKey(location.path));
-      if (freed !== undefined) {
-        bytes -= freed;
+      if (isGone(location.path)) {
+        bytes -= location.bytes;
         changed = true;
+        continue;
       }
+      const freed = partialFreed.get(pathKey(location.path));
+      if (freed === undefined) {
+        paths.push(location);
+        continue;
+      }
+      paths.push({ ...location, bytes: Math.max(location.bytes - freed, 0) });
+      bytes -= freed;
+      changed = true;
     }
-    projects.push(changed ? { ...entry, nodeModules: { ...entry.nodeModules, bytes: Math.max(bytes, 0) } } : entry);
+    if (locations.length > 0 && paths.length === 0) continue;
+    projects.push(changed ? { ...entry, nodeModules: { paths, bytes: Math.max(bytes, 0) } } : entry);
   }
 
   const categoryMap: Record<string, string> = {};

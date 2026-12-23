@@ -164,7 +164,7 @@ describe('Clean up results', () => {
     // 2 GB + 1 GB + 500 MB: the review items are not in the figure.
     expect(footer()).toHaveTextContent('3 items · 3.5 GB selected');
     // Developer dependencies are not part of this list, only a link to their own section.
-    expect(screen.queryByText('Project dependencies')).not.toBeInTheDocument();
+    expect(screen.queryByText('Project folders')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Developer projects 5\.0 GB/ })).toBeInTheDocument();
   });
 
@@ -830,7 +830,7 @@ describe('Quick clean', () => {
     await user.click(await screen.findByRole('button', { name: 'Quick clean' }));
     expect(previewClean).toHaveBeenCalledWith({ scope: 'quick' });
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText(/never touches project dependencies/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/never touches project folders/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(cancelScan).toHaveBeenCalled();
   });

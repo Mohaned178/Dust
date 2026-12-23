@@ -1,3 +1,4 @@
+import { PROJECT_TYPE_LABELS } from '../../projects/build-folders';
 import { classifyProjects } from '../../projects/classify';
 import type { ProjectOptions, ProjectRecord } from '../../projects/types';
 import type { Rule, RuleContext, RuleMatch } from '../types';
@@ -6,7 +7,7 @@ export function npmProjectModulesRule(options: ProjectOptions = {}): Rule {
   return {
     id: 'npm-project-modules',
     category: 'npm-projects',
-    title: 'Project node_modules',
+    title: 'Project folders',
     action: { kind: 'delete-path' },
     match(ctx: RuleContext): RuleMatch[] {
       const now = (options.now ?? Date.now)();
@@ -30,7 +31,13 @@ export function npmProjectModulesRule(options: ProjectOptions = {}): Rule {
             grade: project.restorability.grade === 'green' ? 'safe' : 'review',
             recovery: project.restorability.restoreCommand
               ? { kind: 'regenerate', command: project.restorability.restoreCommand }
-              : { kind: 'junk', reason: 'No manifest found — node_modules cannot be recreated' },
+              : {
+                  kind: 'junk',
+                  reason:
+                    project.kind === 'orphaned-node-modules'
+                      ? 'No manifest found — node_modules cannot be recreated'
+                      : 'No rebuild command is known for this folder',
+                },
             evidence: buildEvidence(project, now),
           });
         }
@@ -42,7 +49,9 @@ export function npmProjectModulesRule(options: ProjectOptions = {}): Rule {
 
 function buildEvidence(project: ProjectRecord, now: number): string {
   const parts: string[] = [];
-  parts.push(project.kind === 'monorepo' ? `Monorepo · ${project.workspaceCount} packages` : 'Project');
+  const type = project.type ?? 'node';
+  if (project.kind === 'monorepo') parts.push(`Monorepo · ${project.workspaceCount} packages`);
+  else parts.push(type === 'node' ? 'Project' : `${PROJECT_TYPE_LABELS[type]} project`);
   parts.push(capitalize(project.recency));
   if (project.activity.ms !== null) {
     const days = Math.floor((now - project.activity.ms) / (24 * 60 * 60 * 1000));

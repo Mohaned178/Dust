@@ -41,6 +41,16 @@ describe('developer helpers', () => {
     );
   });
 
+  it('makes one sentence of a reason about a Rust or .NET project', () => {
+    expect(plainReason('no Cargo.lock: dependency versions may change')).toBe(
+      'No Cargo.lock: dependency versions may change.',
+    );
+    expect(plainReason('programs started from the bin folder may have saved files in it')).toBe(
+      'Programs started from the bin folder may have saved files in it.',
+    );
+    expect(plainReason('The tool may stop working.')).toBe('The tool may stop working.');
+  });
+
   it('joins several reasons once each', () => {
     const project = makeDevProject({
       offered: false,

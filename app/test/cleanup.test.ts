@@ -179,8 +179,10 @@ describe('scopeRules', () => {
     expect(matches.map((entry) => entry.path)).toEqual(['C:\\Temp', 'C:\\Windows\\Temp']);
   });
 
-  it('keeps matches under the selected projects for dev clean', async () => {
-    const scoped = scopeRules(rules, 'dev', ['C:\\dev\\app'], {});
+  it('keeps only the exact folders for dev clean, not what lies below a selected path', async () => {
+    const around = scopeRules(rules, 'dev', ['C:\\dev\\app'], {});
+    expect(await around[1]!.match(ctx)).toHaveLength(0);
+    const scoped = scopeRules(rules, 'dev', ['c:\\dev\\app\\node_modules'], {});
     expect(await scoped[1]!.match(ctx)).toHaveLength(1);
     expect(await scoped[2]!.match(ctx)).toHaveLength(0);
   });

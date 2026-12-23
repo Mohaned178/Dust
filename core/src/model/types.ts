@@ -21,9 +21,15 @@ export interface FolderRecord {
   partial: boolean;
 }
 
+/** Cargo.toml, *.csproj, pom.xml, build.gradle and the like, pyproject.toml or requirements.txt. */
+export type ProjectFileKind = 'cargo-toml' | 'csproj' | 'pom-xml' | 'gradle-build' | 'pyproject';
+
 export interface Marker {
-  /** cachedir-tag: a file named CACHEDIR.TAG, which marks its folder as a cache. Its content is not checked. */
-  kind: 'package-json' | 'node-modules' | 'git-dir' | 'cachedir-tag';
+  /**
+   * cachedir-tag: a file named CACHEDIR.TAG, which marks its folder as a cache. Its content is not checked.
+   * The ProjectFileKind ones are files that make their folder a project; see src/scanner/project-files.ts.
+   */
+  kind: 'package-json' | 'node-modules' | 'git-dir' | 'cachedir-tag' | ProjectFileKind;
   path: string;
 }
 

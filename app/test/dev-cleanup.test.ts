@@ -1,6 +1,7 @@
 import { INSTALLED_SOFTWARE_REASON } from '@dust/core';
-import type { ProjectRecord } from '@dust/core';
+import type { ProjectRecord, SnapshotData } from '@dust/core';
 import { describe, expect, it } from 'vitest';
+import { snapshotRules } from '../src/main/host/cleanup';
 import { groupDevProjects, projectNameOf, toDevProjects } from '../src/main/host/dev-cleanup';
 
 function project(path: string, overrides: Partial<ProjectRecord> = {}): ProjectRecord {
@@ -54,6 +55,56 @@ describe('toDevProjects', () => {
       reasons: [INSTALLED_SOFTWARE_REASON],
       restoreCommand: null,
     });
+  });
+});
+
+describe('project types', () => {
+  it('shows a saved scan without a type as Node and gives each type in a folder its own id', () => {
+    const [old, python] = toDevProjects([project('C:\\dev\\a'), project('C:\\dev\\a', { type: 'python' })], []);
+    expect([old?.type, old?.id]).toEqual(['node', 'C:\\dev\\a|node']);
+    expect([python?.type, python?.id]).toEqual(['python', 'C:\\dev\\a|python']);
+  });
+});
+
+describe('snapshotRules with project folders', () => {
+  const folder = (path: string, restore: string, extra: Partial<ProjectRecord> = {}): ProjectRecord =>
+    project(path.slice(0, path.lastIndexOf('\\')), {
+      nodeModules: { paths: [{ path, bytes: 1 }], bytes: 1 },
+      restorability: { grade: 'green', reasons: [], restoreCommand: restore },
+      ...extra,
+    });
+  const outer = folder('C:\\dev\\app\\node_modules', 'npm ci');
+  const inner = folder('C:\\dev\\app\\src-tauri\\target', 'cargo build', { type: 'rust' });
+  const python = folder('C:\\dev\\app\\.venv', 'pip install -r requirements.txt', { type: 'python' });
+
+  async function matches(projects: ProjectRecord[], pins: string[] = []) {
+    const snapshot = {
+      projects,
+      matches: [outer, inner, python].map((entry) => ({
+        path: entry.nodeModules.paths[0]!.path,
+        ruleId: 'npm-project-modules',
+        category: 'npm-projects',
+        bytes: 1,
+        grade: 'safe',
+        evidence: '',
+      })),
+    } as unknown as SnapshotData;
+    const [rule] = snapshotRules(snapshot, pins);
+    const found = await rule!.match({} as never);
+    return found.map((match) => [match.path, match.recovery.kind === 'regenerate' ? match.recovery.command : null]);
+  }
+
+  it('takes the rebuild command from the project that owns the folder', async () => {
+    expect(await matches([outer, inner, python])).toEqual([
+      ['C:\\dev\\app\\node_modules', 'npm ci'],
+      ['C:\\dev\\app\\src-tauri\\target', 'cargo build'],
+      ['C:\\dev\\app\\.venv', 'pip install -r requirements.txt'],
+    ]);
+  });
+
+  it('does not offer a kept project through the project around it', async () => {
+    const found = await matches([outer, inner, python], ['C:\\dev\\app\\src-tauri']);
+    expect(found.map(([path]) => path)).toEqual(['C:\\dev\\app\\node_modules', 'C:\\dev\\app\\.venv']);
   });
 });
 

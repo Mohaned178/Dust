@@ -49,6 +49,11 @@ pub struct Node {
 pub enum FileMarker {
     PackageJson,
     CacheDirTag,
+    CargoToml,
+    Csproj,
+    PomXml,
+    GradleBuild,
+    Pyproject,
 }
 
 pub struct ChildName {

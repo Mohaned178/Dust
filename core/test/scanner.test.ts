@@ -75,6 +75,30 @@ describe('scanTree', () => {
     expect(kinds).toContain('git-dir');
   });
 
+  it('emits project file markers, but none inside node_modules', () => {
+    fixture.file('rust/Cargo.toml', 'x');
+    fixture.file('net/App.csproj', 'x');
+    fixture.file('java/POM.XML', 'x');
+    fixture.file('java/build.gradle.kts', 'x');
+    fixture.file('py/requirements.txt', 'x');
+    fixture.file('py/requirements.txt.bak', 'x');
+    fixture.file('node_modules/dep/Cargo.toml', 'x');
+
+    const markers: Marker[] = [];
+    run(fixture.root, { onMarker: (m) => markers.push(m) });
+
+    const found = markers.filter((m) => m.kind !== 'node-modules').map((m) => `${m.kind}:${m.path}`);
+    expect(found.sort()).toEqual(
+      [
+        `cargo-toml:${join(fixture.root, 'rust', 'Cargo.toml')}`,
+        `csproj:${join(fixture.root, 'net', 'App.csproj')}`,
+        `gradle-build:${join(fixture.root, 'java', 'build.gradle.kts')}`,
+        `pom-xml:${join(fixture.root, 'java', 'POM.XML')}`,
+        `pyproject:${join(fixture.root, 'py', 'requirements.txt')}`,
+      ].sort(),
+    );
+  });
+
   it('emits a single node-modules marker for nested node_modules directories', () => {
     fixture.file('node_modules/a/node_modules/dep/index.js', 'x');
 

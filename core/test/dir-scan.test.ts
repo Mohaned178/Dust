@@ -87,6 +87,44 @@ describe('scanDirectory', () => {
     expect(inner.markers).toEqual([]);
   });
 
+  it('marks project files, but not inside node_modules', () => {
+    const nested = join(root, 'Node_Modules', 'a');
+    const file = (name: string): Entry => ({ name, kind: 'file', size: 2, mtimeMs: 1000 });
+    const projects = [
+      ['CARGO.toml', 'cargo-toml'],
+      ['App.CsProj', 'csproj'],
+      ['.csproj', 'csproj'],
+      ['pom.xml', 'pom-xml'],
+      ['build.gradle', 'gradle-build'],
+      ['build.gradle.\u212ats', 'gradle-build'],
+      ['Settings.Gradle', 'gradle-build'],
+      ['settings.gradle.kts', 'gradle-build'],
+      ['pyproject.toml', 'pyproject'],
+      ['REQUIREMENTS.TXT', 'pyproject'],
+    ] as const;
+    const others = [
+      'cargo.toml.bak',
+      'xpom.xml',
+      'a.csproj.user',
+      'xbuild.gradle',
+      'requirements-dev.txt',
+      'csproj',
+      'index.js',
+    ];
+    const enumerator = mockEnumerator({
+      [root]: [
+        ...projects.map(([name]) => file(name)),
+        ...others.map(file),
+        { name: 'x.csproj', kind: 'dir', size: 0, mtimeMs: 0 },
+        { name: 'pom.xml', kind: 'link', size: 0, mtimeMs: 0 },
+      ],
+      [nested]: projects.map(([name]) => file(name)),
+    });
+    const result = scanDirectory(root, true, { enumerator, isExcluded: noneExcluded });
+    expect(result.markers).toEqual(projects.map(([name, kind]) => ({ kind, path: join(root, name) })));
+    expect(scanDirectory(nested, false, { enumerator, isExcluded: noneExcluded }).markers).toEqual([]);
+  });
+
   it('skips excluded entries without counting them as files or child dirs', () => {
     const enumerator = mockEnumerator({
       [root]: [

@@ -1,6 +1,8 @@
 //! Name comparison that gives the same answer as JavaScript's `toLowerCase`,
 //! which the TypeScript scanner uses.
 
+use crate::tree::FileMarker;
+
 const SEPARATOR: u16 = b'\\' as u16;
 
 /// Lowercases UTF-16 text and keeps unpaired surrogates as they are.
@@ -48,6 +50,39 @@ pub fn lower_equals_ascii(name: &[u16], target: &str) -> bool {
         *unit = u16::from(byte);
     }
     lower_equals(name, units)
+}
+
+const PROJECT_FILES: [(&str, FileMarker); 8] = [
+    ("cargo.toml", FileMarker::CargoToml),
+    ("pom.xml", FileMarker::PomXml),
+    ("build.gradle", FileMarker::GradleBuild),
+    ("build.gradle.kts", FileMarker::GradleBuild),
+    ("settings.gradle", FileMarker::GradleBuild),
+    ("settings.gradle.kts", FileMarker::GradleBuild),
+    ("pyproject.toml", FileMarker::Pyproject),
+    ("requirements.txt", FileMarker::Pyproject),
+];
+
+/// The same names as core/src/scanner/project-files.ts. Runs for every file, so it never allocates.
+pub fn project_file(name: &[u16]) -> Option<FileMarker> {
+    // Only the Kelvin sign and İ lowercase from outside ASCII into it, and İ becomes two units,
+    // which no name here has.
+    fn is(text: &[u16], target: &str) -> bool {
+        text.len() == target.len()
+            && text.iter().zip(target.bytes()).all(|(&unit, byte)| match unit {
+                0x212a => byte == b'k',
+                0x41..=0x5a => unit + 32 == u16::from(byte),
+                _ => unit == u16::from(byte),
+            })
+    }
+    let tail = name.len().checked_sub(".csproj".len())?;
+    if is(&name[tail..], ".csproj") {
+        return Some(FileMarker::Csproj);
+    }
+    PROJECT_FILES
+        .iter()
+        .find(|(target, _)| is(name, target))
+        .map(|&(_, kind)| kind)
 }
 
 /// Whether any part of a path is a folder called `target`.
@@ -140,6 +175,45 @@ mod tests {
         assert!(lower_equals_ascii(&utf16("pac\u{212a}age.json"), "package.json"));
         assert!(lower_equals(&utf16("STRASSE Ä"), &utf16("strasse ä")));
         assert!(!lower_equals(&utf16("é"), &utf16("e")));
+    }
+
+    #[test]
+    fn knows_project_files() {
+        use FileMarker::*;
+        for (name, kind) in [
+            ("Cargo.toml", CargoToml),
+            ("App.CSPROJ", Csproj),
+            (".csproj", Csproj),
+            ("日本.csproj", Csproj),
+            ("POM.xml", PomXml),
+            ("build.gradle", GradleBuild),
+            ("Build.Gradle.kts", GradleBuild),
+            // The Kelvin sign lowercases to a plain k in JavaScript.
+            ("build.gradle.\u{212a}ts", GradleBuild),
+            ("settings.gradle", GradleBuild),
+            ("settings.gradle.kts", GradleBuild),
+            ("pyproject.toml", Pyproject),
+            ("REQUIREMENTS.TXT", Pyproject),
+        ] {
+            assert_eq!(project_file(&utf16(name)), Some(kind), "{name}");
+        }
+        for name in [
+            "",
+            "csproj",
+            "a.csproj.user",
+            "a.cspro",
+            "cargo.toml.bak",
+            "cargo.tom",
+            "xpom.xml",
+            "xbuild.gradle",
+            "build.gradle.kt",
+            "requirements-dev.txt",
+            "package.json",
+            "pyproject.tom\u{141}",
+            "pyproject.toml ",
+        ] {
+            assert_eq!(project_file(&utf16(name)), None, "{name}");
+        }
     }
 
     #[test]

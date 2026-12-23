@@ -13,7 +13,7 @@ import type { ExclusionConfig } from '../scanner/exclusions';
 // free to use the TypeScript walker with an untouched tree.
 
 const HEADER_BYTES = 12;
-const VERSION = 4;
+const VERSION = 5;
 const FRAME_HEADER_BYTES = 5;
 const MAX_FRAME_BYTES = 1024 * 1024;
 const FRAME_PROGRESS = 1;
@@ -26,8 +26,16 @@ const PROGRESS_FIXED_BYTES = 28;
 const AREA_FIXED_BYTES = 10;
 const OP_ENTER = 1;
 const OP_LEAVE = 2;
-const OP_PACKAGE = 3;
-const OP_CACHEDIR_TAG = 4;
+// The operations that name a marker file in the folder just entered.
+const FILE_MARKER_OPS: ReadonlyMap<number, Marker['kind']> = new Map([
+  [3, 'package-json'],
+  [4, 'cachedir-tag'],
+  [5, 'cargo-toml'],
+  [6, 'csproj'],
+  [7, 'pom-xml'],
+  [8, 'gradle-build'],
+  [9, 'pyproject'],
+]);
 const LEAVE_BYTES = 41;
 
 // The scanner reports every 200 ms, even while a drive does not answer.
@@ -182,7 +190,7 @@ export class NativeScanDecoder {
         if (this.depth === 0) throw new Error('dust-scan tree is not balanced');
         this.depth -= 1;
         at += LEAVE_BYTES;
-      } else if (op === OP_ENTER || op === OP_PACKAGE || op === OP_CACHEDIR_TAG) {
+      } else if (op === OP_ENTER || FILE_MARKER_OPS.has(op)) {
         if (this.depth === 0 && (op !== OP_ENTER || this.folders > 0)) {
           throw new Error('dust-scan tree has more than one root');
         }
@@ -243,10 +251,9 @@ export async function replayNativeTree(tree: Buffer[], root: string, handlers: R
         at = start + ops.readUInt16LE(at + 1) * (wide ? 2 : 1);
         const name = ops.toString(wide ? 'utf16le' : 'latin1', start, at);
         const path = paths.length === 0 ? root : childPath(paths[paths.length - 1]!, name);
-        if ((head & 15) === OP_PACKAGE) {
-          handlers.onMarker({ kind: 'package-json', path });
-        } else if ((head & 15) === OP_CACHEDIR_TAG) {
-          handlers.onMarker({ kind: 'cachedir-tag', path });
+        const marker = FILE_MARKER_OPS.get(head & 15);
+        if (marker) {
+          handlers.onMarker({ kind: marker, path });
         } else {
           if (head & 32) handlers.onMarker({ kind: 'node-modules', path });
           if (head & 64) handlers.onMarker({ kind: 'git-dir', path });

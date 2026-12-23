@@ -1003,6 +1003,85 @@ describe('createEngineHost', () => {
     await finished;
   });
 
+  it('cleans only the ticked folders and records each type of project on its own', async () => {
+    const app = tree.dir('tauri');
+    const folders = ['tauri/node_modules', 'tauri/.venv', 'tauri/src-tauri/target', 'tauri/src-tauri/build'];
+    for (const folder of folders) tree.file(`${folder}/file.bin`, '0123456789');
+    const [modules, venv, target, build] = folders.map((folder) => join(tree.root, ...folder.split('/'))) as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    const record = (path: string, type: 'node' | 'python' | 'rust', paths: string[], restore: string) => ({
+      path,
+      name: type,
+      type,
+      kind: 'project' as const,
+      packageManager: 'unknown' as const,
+      pinned: false,
+      workspaceCount: 0,
+      nodeModules: { paths: paths.map((location) => ({ path: location, bytes: 10 })), bytes: paths.length * 10 },
+      activity: { ms: 100, source: 'files' as const },
+      recency: 'dead' as const,
+      restorability: { grade: 'green' as const, reasons: [], restoreCommand: restore },
+      offered: true,
+      evidence: [],
+    });
+    store.save({
+      schemaVersion: 2,
+      rulesVersion: '1',
+      root: tree.root,
+      startedAt: 1,
+      finishedAt: 2,
+      status: 'complete',
+      cleanedAt: null,
+      disks: [],
+      categories: [{ ruleId: 'npm-project-modules', category: 'npm-projects', bytes: 40, items: 4 }],
+      matches: [modules, venv, target, build].map((path) => ({
+        path,
+        ruleId: 'npm-project-modules',
+        category: 'npm-projects',
+        bytes: 10,
+        grade: 'safe' as const,
+        evidence: 'Project',
+      })),
+      projects: [
+        record(app, 'node', [modules], 'npm ci'),
+        record(app, 'python', [venv], 'pip install -r requirements.txt'),
+        record(join(app, 'src-tauri'), 'rust', [target, build], 'cargo build'),
+      ],
+      folders: [],
+    });
+    const host = createEngineHost({
+      store,
+      pool: false,
+      env: ruleEnvFor(tree.root),
+      listVolumes: volumeList,
+      getVolumeUsage: () => [],
+      createRules: () => [],
+      now: () => 1000,
+    });
+
+    const preview = await host.previewClean({ scope: 'dev', root: tree.root, paths: [modules, target] });
+    expect(preview.ok).toBe(true);
+    if (!preview.ok) return;
+    expect(preview.preview.items.map((item) => item.path).sort()).toEqual([modules, target].sort());
+    await host.executeClean({ cleanId: 'clean-types', planId: preview.preview.planId });
+
+    expect([modules, venv, target, build].map((path) => existsSync(path))).toEqual([false, true, false, true]);
+    const after = host.getDevCleanup(tree.root);
+    expect(after.recentlyCleaned.map((entry) => [entry.type, entry.path, entry.restoreCommand]).sort()).toEqual([
+      ['node', app, 'npm ci'],
+      ['rust', join(app, 'src-tauri'), 'cargo build'],
+    ]);
+    const left = after.groups.flatMap((group) => group.projects);
+    expect(left.map((entry) => [entry.type, entry.nodeModulesPaths, entry.nodeModulesBytes]).sort()).toEqual([
+      ['python', [venv], 10],
+      ['rust', [build], 10],
+    ]);
+  });
+
   it('cleans selected projects from a snapshot and records recently cleaned', async () => {
     const projectDir = tree.dir('proj');
     tree.file('proj/package.json', '{}');
@@ -1102,7 +1181,7 @@ describe('createEngineHost', () => {
     expect(dev.source).toBe('snapshot');
     expect(dev.groups.find((group) => group.id === 'dead')?.projects.map((entry) => entry.path)).toEqual([projectDir]);
 
-    const preview = await host.previewClean({ scope: 'dev', root: tree.root, paths: [projectDir] });
+    const preview = await host.previewClean({ scope: 'dev', root: tree.root, paths: [nodeModules] });
     expect(preview.ok).toBe(true);
     if (!preview.ok) return;
     expect(preview.preview.totals.bytes).toBe(10);
@@ -1301,7 +1380,7 @@ describe('createEngineHost', () => {
       createRules: () => [],
     });
 
-    const preview = await host.previewClean({ scope: 'dev', root: tree.root, paths: [appPath] });
+    const preview = await host.previewClean({ scope: 'dev', root: tree.root, paths: [nodeModules] });
     expect(preview.ok).toBe(true);
     if (!preview.ok) return;
     expect(preview.preview.totals.reviewItems).toBe(1);

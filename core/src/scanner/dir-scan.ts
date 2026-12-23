@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import type { Entry, Marker, NotableFile } from '../model/types';
 import type { Enumerator } from './enumerator';
 import { isNotableFile, NotableFileList } from './notable-files';
+import { projectFileKind } from './project-files';
 import { DEFAULT_CLUSTER_SIZE, roundUpToCluster } from '../system/cluster';
 
 export interface DirScanContext {
@@ -92,6 +93,8 @@ export function scanDirectory(dir: string, trackMtime: boolean, ctx: DirScanCont
       } else if (isCacheDirTag(entry.name)) {
         result.markers.push({ kind: 'cachedir-tag', path: abs });
       }
+      const project = projectFileKind(entry.name);
+      if (project && !pathHasNodeModules(dir)) result.markers.push({ kind: project, path: abs });
       if (isNotableFile(entry.name, entry.size)) {
         notable ??= new NotableFileList();
         notable.add({ path: abs, size: entry.size, mtimeMs: entry.mtimeMs });

@@ -222,7 +222,7 @@ describe('Developer: cleaning', () => {
     const user = userEvent.setup();
     const previewClean = vi.fn<DustApi['previewClean']>(async (request) => ({
       ok: true,
-      preview: plan('paths' in request ? request.paths : []),
+      preview: plan('paths' in request ? request.paths.map((path) => path.replace(/\\node_modules$/, '')) : []),
     }));
     const executeClean = vi.fn<DustApi['executeClean']>(async () => ({
       ok: true,
@@ -251,8 +251,12 @@ describe('Developer: cleaning', () => {
     await user.click(await screen.findByRole('checkbox', { name: 'Select dead-app' }));
     await user.click(screen.getByRole('button', { name: 'Review and clean' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Clean project dependencies' });
-    expect(previewClean).toHaveBeenCalledWith({ scope: 'dev', root: ROOT, paths: ['C:\\dev\\dead-app'] });
+    const dialog = await screen.findByRole('dialog', { name: 'Clean project folders' });
+    expect(previewClean).toHaveBeenCalledWith({
+      scope: 'dev',
+      root: ROOT,
+      paths: ['C:\\dev\\dead-app\\node_modules'],
+    });
     // The rebuild command is in mono, with a button to copy it, before anything is deleted.
     expect(await within(dialog).findByText('npm ci')).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: /Copy the rebuild command/ })).toBeInTheDocument();
@@ -286,6 +290,55 @@ describe('Developer: cleaning', () => {
   });
 });
 
+describe('Developer: project types', () => {
+  const both = (): DevProject[] => [
+    project('mixed', { nodeModulesBytes: 90 * MB }),
+    project('mixed', {
+      type: 'python',
+      packageManager: 'unknown',
+      nodeModulesBytes: 70 * MB,
+      nodeModulesPaths: ['C:\\dev\\mixed\\.venv'],
+      grade: 'yellow',
+      reasons: ['no lock file: versions may change'],
+    }),
+  ];
+  const open = (overrides: Partial<DustApi> = {}) =>
+    openDeveloper({ getDevCleanup: async () => state({ groups: groups({ dead: both() }) }), ...overrides });
+
+  it('tags each row with its type, names its folders and says why to check it', async () => {
+    await open();
+    const node = await screen.findByRole('treeitem', { name: /^mixed, Node/ });
+    const python = screen.getByRole('treeitem', { name: /^mixed, Python/ });
+    expect(within(node).getByText('Node')).toBeInTheDocument();
+    expect(within(python).getByText('Python')).toBeInTheDocument();
+    expect(within(python).getByTitle(/mixed\\\.venv/)).toBeInTheDocument();
+    expect(within(python).getByTitle('No lock file: versions may change.')).toHaveTextContent('Check first');
+  });
+
+  it('ticks two types in one folder independently and asks for just their folders', async () => {
+    const user = userEvent.setup();
+    const previewClean = vi.fn<DustApi['previewClean']>(async () => ({ ok: true, preview: makeCleanPreview() }));
+    await open({ previewClean });
+    const python = await screen.findByRole('treeitem', { name: /^mixed, Python/ });
+    await user.click(within(python).getByRole('checkbox'));
+    const node = screen.getByRole('treeitem', { name: /^mixed, Node/ });
+    expect(within(node).getByRole('checkbox')).not.toBeChecked();
+    expect(footer()).toHaveTextContent('1 project · 70 MB selected');
+    await user.click(screen.getByRole('button', { name: 'Review and clean' }));
+    await waitFor(() =>
+      expect(previewClean).toHaveBeenCalledWith({ scope: 'dev', root: ROOT, paths: ['C:\\dev\\mixed\\.venv'] }),
+    );
+  });
+
+  it('unticks every type in a folder that is kept', async () => {
+    const user = userEvent.setup();
+    await open({ setPin: async () => ({ ok: true, pins: [] }) });
+    await user.click(await screen.findByRole('checkbox', { name: 'Select all in Not used for 6+ months' }));
+    await user.click(screen.getAllByRole('button', { name: 'Keep mixed' })[0]!);
+    await waitFor(() => expect(footer()).toBeNull());
+  });
+});
+
 describe('Developer: the rest of the page', () => {
   it('lists what was cleaned recently with its rebuild command', async () => {
     await openDeveloper({
@@ -293,6 +346,8 @@ describe('Developer: the rest of the page', () => {
         state({
           recentlyCleaned: [
             {
+              id: 'C:\\dev\\gone|rust',
+              type: 'rust',
               root: ROOT,
               path: 'C:\\dev\\gone',
               name: 'gone',

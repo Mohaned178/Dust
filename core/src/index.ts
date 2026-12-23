@@ -88,6 +88,7 @@ export { projectPlaces } from './projects/places';
 export { classifyProjects, DEFAULT_RECENCY_THRESHOLDS } from './projects/classify';
 export { INSTALLED_SOFTWARE_REASON, isInstalledSoftwarePath } from './projects/installed-software';
 export { discoverProjects } from './projects/discover';
+export { PROJECT_TYPE_LABELS } from './projects/build-folders';
 export type { DiscoveredOrphan, DiscoveredUnit } from './projects/discover';
 export {
   PUBLIC_REGISTRY_HOSTS,
@@ -108,6 +109,7 @@ export type {
   ProjectKind,
   ProjectOptions,
   ProjectRecord,
+  ProjectType,
   RecencyGroup,
   RecencyThresholds,
   Restorability,

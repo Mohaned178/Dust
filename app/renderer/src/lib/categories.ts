@@ -13,8 +13,8 @@ export const CATEGORY_COPY: Record<CategoryId, { name: string; description: stri
     description: 'Your own files of 100 MB or more. Only you know if you need them.',
   },
   'npm-projects': {
-    name: 'Project dependencies',
-    description: 'node_modules folders in projects you have not used for a while.',
+    name: 'Project folders',
+    description: 'Packages and build folders of projects you have not used for a while.',
   },
 };
 
@@ -32,6 +32,6 @@ export const CATEGORY_ICONS: Record<CategoryId, IconComponent> = {
   'npm-projects': CodeIcon,
 };
 
-/** What Quick clean covers, in plain words. It never includes project dependencies. */
+/** What Quick clean covers, in plain words. It never includes project folders. */
 export const QUICK_CLEAN_NOTE =
-  'Quick clean covers temporary files, the Recycle Bin, caches, logs and crash files. It only takes what is safe, and never touches project dependencies.';
+  'Quick clean covers temporary files, the Recycle Bin, caches, logs and crash files. It only takes what is safe, and never touches project folders.';

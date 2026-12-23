@@ -5,6 +5,7 @@ import { isCacheDirTag } from './dir-scan';
 import type { ExclusionMatcher } from './exclusions';
 import { clusterAllocation, fileTimePartsToUnixMs } from './filetime';
 import { isNotableName, LARGE_FILE_MIN_BYTES, NOTABLE_MIN_BYTES, NotableFileList } from './notable-files';
+import { projectFileKind } from './project-files';
 
 // Reads an NTFS volume's Master File Table directly and rebuilds the same
 // FolderRecords and markers the directory walker produces. One sequential pass
@@ -95,7 +96,8 @@ const EXCLUDED = 8;
 const PACKAGE_JSON = 16;
 const CACHEDIR_TAG = 32;
 const NOTABLE_NAME = 64;
-const NAMED_FILE = PACKAGE_JSON | CACHEDIR_TAG | NOTABLE_NAME;
+const PROJECT_FILE = 128;
+const NAMED_FILE = PACKAGE_JSON | CACHEDIR_TAG | NOTABLE_NAME | PROJECT_FILE;
 
 const DIR_UNKNOWN = 0;
 const DIR_VALID = 1;
@@ -421,6 +423,7 @@ class MftTable {
     if (!isDir && name.length === 12 && name.toLowerCase() === 'package.json') flags |= PACKAGE_JSON;
     if (!isDir && isCacheDirTag(name)) flags |= CACHEDIR_TAG;
     if (!isDir && isNotableName(name)) flags |= NOTABLE_NAME;
+    if (!isDir && projectFileKind(name) !== null) flags |= PROJECT_FILE;
     if (this.names[record] === undefined && this.parent[record] === NO_PARENT) {
       this.parent[record] = parent;
       this.parentSeq[record] = parentSeq;
@@ -653,6 +656,10 @@ function buildTree(
       const path = base.endsWith(sep) ? base + name! : base + sep + name!;
       if ((linkFlags & PACKAGE_JSON) !== 0 && !inNodeModules[up]) emitMarker({ kind: 'package-json', path });
       if ((linkFlags & CACHEDIR_TAG) !== 0) emitMarker({ kind: 'cachedir-tag', path });
+      // The kind is read from the name again: the flags have no room for it.
+      if ((linkFlags & PROJECT_FILE) !== 0 && !inNodeModules[up]) {
+        emitMarker({ kind: projectFileKind(name!)!, path });
+      }
       if (large || ((linkFlags & NOTABLE_NAME) !== 0 && size >= NOTABLE_MIN_BYTES)) {
         notable.add({ path, size, mtimeMs: table.mtime[record]! });
       }

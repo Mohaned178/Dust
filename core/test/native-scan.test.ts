@@ -55,7 +55,7 @@ function endFrame(folders: number, markers: number, notable: number): Buffer {
   return frame(3, out);
 }
 
-const HEADER = Buffer.concat([Buffer.from('DUSTSCAN'), Buffer.from([4, 0, 0, 0])]);
+const HEADER = Buffer.concat([Buffer.from('DUSTSCAN'), Buffer.from([5, 0, 0, 0])]);
 const PROGRESS = (() => {
   const fixed = Buffer.alloc(28);
   fixed.writeDoubleLE(7, 0);
@@ -183,6 +183,26 @@ describe('native scan decoder', () => {
     ]);
   });
 
+  it('reads every project file operation as a marker, not as a folder', async () => {
+    const names = ['Cargo.toml', '日本.csproj', 'pom.xml', 'build.gradle', 'pyproject.toml'];
+    const decoder = new NativeScanDecoder();
+    decoder.push(
+      Buffer.concat([
+        HEADER,
+        frame(2, Buffer.concat([named(1, ''), ...names.map((name, index) => named(5 + index, name)), leave(1)])),
+        endFrame(1, 5, 0),
+      ]),
+    );
+    const { folders, markers } = await replayAll(decoder.finish()!.tree, 'C:\\x');
+    expect(folders.map((folder) => folder.path)).toEqual(['C:\\x']);
+    expect(markers).toEqual(
+      ['cargo-toml', 'csproj', 'pom-xml', 'gradle-build', 'pyproject'].map((kind, index) => ({
+        kind,
+        path: `C:\\x\\${names[index]}`,
+      })),
+    );
+  });
+
   it('never accepts an output that stops early', () => {
     for (let length = 0; length < OUTPUT.length; length += 1) {
       const decoder = new NativeScanDecoder();
@@ -193,6 +213,7 @@ describe('native scan decoder', () => {
 
   it.each([
     ['another program', Buffer.from('Usage: something else entirely')],
+    ['an unknown operation', Buffer.concat([HEADER, frame(2, Buffer.concat([named(1, ''), named(10, 'a')]))])],
     ['another version', Buffer.concat([Buffer.from('DUSTSCAN'), Buffer.from([9, 0, 0, 0])])],
     ['an unknown frame', Buffer.concat([HEADER, frame(9, Buffer.alloc(0))])],
     ['an oversized frame', Buffer.concat([HEADER, Buffer.from([2, 0xff, 0xff, 0xff, 0xff])])],
@@ -376,13 +397,33 @@ describe.runIf(exePath !== null)(suite, () => {
     fixture.file('names/emoji 🧹/x.txt', 'q', old);
     fixture.link('junction', fixture.dir('target'));
     fixture.file('target/inside.txt', 'counted once', old);
+    const projects = [
+      'rust/Cargo.TOML',
+      'net/App.CSPROJ',
+      'net/.csproj',
+      'java/pom.xml',
+      'java/build.gradle',
+      'java/Build.Gradle.kts',
+      'java/sub/settings.gradle',
+      'java/sub/settings.gradle.kts',
+      'py/PyProject.toml',
+      'py/requirements.txt',
+      'py/日本.csproj',
+    ];
+    for (const path of projects) fixture.file(path, 'x', old);
+    for (const path of ['near/cargo.toml.bak', 'near/xpom.xml', 'near/a.csproj.user', 'near/xbuild.gradle']) {
+      fixture.file(path, 'x', old);
+    }
+    fixture.dir('near/pom.xml');
+    fixture.file('app/node_modules/dep/Cargo.toml', 'x');
+    fixture.file('upper/NODE_MODULES/pom.xml', 'x');
 
     const result = await expectSame(fixture.root);
     expect(lastProgress).toMatchObject({ filesScanned: result.filesScanned, bytesSeen: result.bytesSeen });
     expect(result.tree.get(join(fixture.root, 'app'))!.newestMtimeMs).toBe(old);
     expect(result.tree.get(join(fixture.root, 'junction'))).toBeUndefined();
     expect(result.tree.get(fixture.root)!.linkCount).toBe(1);
-    expect(result.markers.length).toBe(7);
+    expect(result.markers.length).toBe(7 + projects.length);
   }, 60_000);
 
   it('reports the same notable files and cache tags', async () => {
@@ -429,6 +470,8 @@ describe.runIf(exePath !== null)(suite, () => {
 
   it('agrees on roots inside node_modules and .git, a trailing slash and a missing root', async () => {
     fixture.file('node_modules/dep/node_modules/x/package.json', '{}');
+    fixture.file('node_modules/dep/Cargo.toml', 'x');
+    fixture.file('.git/hooks/pom.xml', 'x');
     fixture.file('.git/hooks/package.json', '{}');
     await expectSame(join(fixture.root, 'node_modules'));
     await expectSame(join(fixture.root, 'node_modules', 'dep'));

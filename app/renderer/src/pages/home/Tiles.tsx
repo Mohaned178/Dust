@@ -109,7 +109,7 @@ export function DeveloperTile({ root, scanned }: { root: string | null; scanned:
       title="Developer"
       loading={waiting}
       figure={bytes === null ? '—' : formatBytes(bytes)}
-      detail={bytes === null ? (scanned ? UNAVAILABLE : 'Scan to find project caches') : 'in project caches'}
+      detail={bytes === null ? (scanned ? UNAVAILABLE : 'Scan to find project folders') : 'in project folders'}
       onOpen={() => navigate('developer', root === null ? undefined : { root })}
     />
   );

@@ -220,6 +220,12 @@ function isProjectRecord(value: unknown): boolean {
     typeof value.path === 'string' &&
     typeof value.name === 'string' &&
     (value.kind === 'project' || value.kind === 'monorepo' || value.kind === 'orphaned-node-modules') &&
+    (value.type === undefined ||
+      value.type === 'node' ||
+      value.type === 'rust' ||
+      value.type === 'dotnet' ||
+      value.type === 'java' ||
+      value.type === 'python') &&
     (value.packageManager === 'npm' ||
       value.packageManager === 'yarn' ||
       value.packageManager === 'pnpm' ||

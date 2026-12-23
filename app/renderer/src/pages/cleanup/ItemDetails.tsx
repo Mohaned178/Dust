@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type { ItemInspection, ItemOwner } from '../../../../src/shared/ipc';
 import { useApi } from '../../lib/api';
 import { cn } from '../../lib/cn';
-import { CONTENT_NAMES, canUndo, checkText, crashCause, explain, itemTitle } from '../../lib/explain';
+import { CONTENT_NAMES, canUndo, checkText, crashCause, explain, isBuildFolder, itemTitle } from '../../lib/explain';
 import { formatBytes, formatCount, formatDate } from '../../lib/format';
 import { changedMs } from '../../lib/groups';
 import type { OfferedRow } from '../../lib/selection';
@@ -235,7 +235,10 @@ function Contents({ row, seen }: { row: OfferedRow; seen: ItemInspection }) {
             {seen.folders > 0 ? ` in ${formatCount(seen.folders)} ${seen.folders === 1 ? 'folder' : 'folders'}` : ''}
           </Fact>
         )}
-        {format === undefined ? null : <FormatFacts format={format} />}
+        {/* Package counts and lock files say nothing about a build folder. */}
+        {format === undefined || (format.kind === 'packages' && isBuildFolder(row.path)) ? null : (
+          <FormatFacts format={format} />
+        )}
         {seen.newestMs === null ? null : (
           <Fact name={format?.kind === 'deleted' ? 'Last deleted' : 'Last changed'}>{formatDate(seen.newestMs)}</Fact>
         )}

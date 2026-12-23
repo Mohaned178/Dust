@@ -8,6 +8,7 @@ import type {
   ItemOwner,
   LeftoverClass,
   MatchAbout,
+  ProjectRecord,
   RemovalReport,
   RemovalTotals,
   StartupSource,
@@ -420,7 +421,12 @@ export type CleanExecuteResult =
     }
   | { ok: false; reason: 'failed'; message: string };
 
+export type ProjectType = NonNullable<ProjectRecord['type']>;
+
 export interface DevProject {
+  /** `${path}|${type}`: one folder can hold two types of project. */
+  id: string;
+  type: ProjectType;
   path: string;
   name: string;
   kind: 'project' | 'monorepo' | 'orphaned-node-modules';
@@ -445,6 +451,8 @@ export interface DevGroup {
 }
 
 export interface RecentlyCleanedProject {
+  id: string;
+  type: ProjectType;
   root: string;
   path: string;
   name: string;

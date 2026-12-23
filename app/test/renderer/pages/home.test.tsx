@@ -350,7 +350,7 @@ describe('Home tiles', () => {
     expect(await screen.findByText('58%')).toBeVisible();
   });
 
-  it('total the project caches in the Developer tile and open the page', async () => {
+  it('total the project folders in the Developer tile and open the page', async () => {
     const user = userEvent.setup();
     const { makeDevProject, makeDevCleanupState } = await import('../../renderer/fakes');
     renderHome({

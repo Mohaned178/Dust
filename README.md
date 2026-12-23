@@ -64,7 +64,7 @@ How this PC is doing right now and what it is made of: processor and memory ring
 
 ### Developer
 
-Open it from the Developer tile on Home or from **Developer projects** in Clean up. `node_modules` folders grouped by when each project was last used (Not used for 6+ months, Used now and then, Used recently, Loose node_modules, Kept), with a "Can be rebuilt" or "Check first" mark, **Keep** with Undo, and **Select all safe and unused**. The same Clean dialog shows each project's rebuild command, with a copy button, before anything is deleted. `node_modules` folders that belong to installed apps (under Program Files, ProgramData, AppData, editor extension folders or a packaged Electron app) are listed but never offered, because deleting them would break the app.
+Open it from the Developer tile on Home or from **Developer projects** in Clean up. `node_modules` folders, and the build folders of Rust, .NET, Java and Python projects (`target`, `bin`, `obj`, `build`, `.gradle`, `.venv`, `venv`), grouped by when each project was last used (Not used for 6+ months, Used now and then, Used recently, Loose node_modules, Kept), with a "Can be rebuilt" or "Check first" mark, **Keep** with Undo, and **Select all safe and unused**. A build folder is listed only when its content shows that a build tool made it; a folder that is just called `build` or `bin` is left alone. The same Clean dialog shows each project's rebuild command, with a copy button, before anything is deleted. `node_modules` folders that belong to installed apps (under Program Files, ProgramData, AppData, editor extension folders or a packaged Electron app) are listed but never offered, because deleting them would break the app.
 
 ### Settings
 

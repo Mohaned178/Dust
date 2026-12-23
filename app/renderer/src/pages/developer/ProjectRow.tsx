@@ -1,6 +1,13 @@
 import type { DevProject } from '../../../../src/shared/ipc';
 import { cn } from '../../lib/cn';
-import { activitySourceText, isSelectable, projectSubline, quietFor } from '../../lib/developer';
+import {
+  TYPE_LABELS,
+  activitySourceText,
+  isSelectable,
+  plainReason,
+  projectSubline,
+  quietFor,
+} from '../../lib/developer';
 import { formatBytes } from '../../lib/format';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -11,15 +18,16 @@ export interface ProjectRowProps {
   project: DevProject;
   maxBytes: number;
   selected: boolean;
-  onToggle: (path: string) => void;
+  onToggle: (id: string) => void;
   onPin: (project: DevProject, pinned: boolean) => void;
 }
 
 /** Says whether a project's folder can be brought back: a word and a dot, never colour alone. */
-function RestorablePill({ grade }: { grade: 'green' | 'yellow' }) {
+function RestorablePill({ grade, reason }: { grade: 'green' | 'yellow'; reason?: string }) {
   const green = grade === 'green';
   return (
     <span
+      title={reason}
       className={cn(
         'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-caption font-semibold',
         green ? 'bg-safe-soft text-safe' : 'bg-review-soft text-review',
@@ -34,6 +42,12 @@ function RestorablePill({ grade }: { grade: 'green' | 'yellow' }) {
 export function ProjectRow({ project, maxBytes, selected, onToggle, onPin }: ProjectRowProps) {
   const selectable = isSelectable(project);
   const subline = projectSubline(project);
+  // The row has room for one line; the tooltip also names the folders that would be deleted.
+  const sublineTitle = [subline, ...project.nodeModulesPaths].join('\n');
+  const reason =
+    project.grade === 'yellow' && project.reasons.length > 0
+      ? [...new Set(project.reasons.map(plainReason))].join(' ')
+      : undefined;
   const Icon = project.pinned ? LockIcon : project.kind === 'orphaned-node-modules' ? PackageIcon : CodeIcon;
   const share = maxBytes > 0 ? Math.max((project.nodeModulesBytes / maxBytes) * 100, 2) : 0;
   return (
@@ -47,7 +61,7 @@ export function ProjectRow({ project, maxBytes, selected, onToggle, onPin }: Pro
         {selectable ? (
           <Checkbox
             checked={selected}
-            onCheckedChange={() => onToggle(project.path)}
+            onCheckedChange={() => onToggle(project.id)}
             aria-label={`Select ${project.name}`}
           />
         ) : null}
@@ -58,6 +72,7 @@ export function ProjectRow({ project, maxBytes, selected, onToggle, onPin }: Pro
           <span className={cn('truncate text-body font-semibold', project.pinned && 'text-ink-2')} title={project.path}>
             {project.name}
           </span>
+          <Badge className="shrink-0">{TYPE_LABELS[project.type]}</Badge>
           {project.kind === 'monorepo' ? (
             <Badge>{project.workspaceCount > 0 ? `${project.workspaceCount} workspaces` : 'Monorepo'}</Badge>
           ) : null}
@@ -65,7 +80,7 @@ export function ProjectRow({ project, maxBytes, selected, onToggle, onPin }: Pro
             <span className="hidden shrink-0 text-caption text-ink-2 md:inline">{project.packageManager}</span>
           ) : null}
         </p>
-        <p className="truncate font-mono text-caption text-ink-2" title={subline}>
+        <p className="truncate font-mono text-caption text-ink-2" title={sublineTitle}>
           {subline}
         </p>
       </div>
@@ -91,7 +106,7 @@ export function ProjectRow({ project, maxBytes, selected, onToggle, onPin }: Pro
         {project.pinned ? (
           <Badge>Kept</Badge>
         ) : project.offered ? (
-          <RestorablePill grade={project.grade === 'yellow' ? 'yellow' : 'green'} />
+          <RestorablePill grade={project.grade === 'yellow' ? 'yellow' : 'green'} reason={reason} />
         ) : (
           <Badge>Not offered</Badge>
         )}

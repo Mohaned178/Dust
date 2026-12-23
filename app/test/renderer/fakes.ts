@@ -208,7 +208,11 @@ export function makeCleanReport(overrides: Partial<CleanReport> = {}): CleanRepo
 }
 
 export function makeDevProject(overrides: Partial<DevProject> = {}): DevProject {
+  const path = overrides.path ?? 'C:\\dev\\dead-app';
+  const type = overrides.type ?? 'node';
   return {
+    id: `${path}|${type}`,
+    type,
     path: 'C:\\dev\\dead-app',
     name: 'dead-app',
     kind: 'project',

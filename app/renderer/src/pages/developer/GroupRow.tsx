@@ -10,14 +10,14 @@ export interface GroupRowProps {
   group: DevGroup;
   expanded: boolean;
   selected: ReadonlySet<string>;
-  onSetMany: (paths: ReadonlyArray<string>, on: boolean) => void;
+  onSetMany: (ids: ReadonlyArray<string>, on: boolean) => void;
 }
 
 /** A group heading. The list row around it opens and closes on a click; the checkbox ticks everything in the group that can be. */
 export function GroupRow({ group, expanded, selected, onSetMany }: GroupRowProps) {
   const band = BANDS[group.id];
-  const selectable = group.projects.filter(isSelectable).map((project) => project.path);
-  const chosen = selectable.filter((path) => selected.has(path)).length;
+  const selectable = group.projects.filter(isSelectable).map((project) => project.id);
+  const chosen = selectable.filter((id) => selected.has(id)).length;
   const all = selectable.length > 0 && chosen === selectable.length;
   return (
     <div className="flex h-14 cursor-pointer items-center gap-3 border-t border-border bg-canvas px-4 first:border-t-0 hover:bg-surface-hover">

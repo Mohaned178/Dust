@@ -1,8 +1,10 @@
 import { basename, dirname, join, sep } from 'node:path';
 import { canonicalizePath } from '../cleaner/guard';
+import { PROJECT_TYPE_LABELS, findBuildFolders, gradeBuildUnit } from './build-folders';
+import type { BuildUnit } from './build-folders';
 import type { AggregateTree } from '../model/tree';
 import type { FsProbe } from '../rules/types';
-import { discoverProjects } from './discover';
+import { ancestorKeys, discoverProjects } from './discover';
 import { INSTALLED_SOFTWARE_REASON, isInstalledSoftwarePath } from './installed-software';
 import type { DiscoveredOrphan, DiscoveredUnit } from './discover';
 import { PUBLIC_REGISTRY_HOSTS, parsePackageManager, sampleRegistryHosts } from './manifest';
@@ -32,9 +34,26 @@ export function classifyProjects(input: ClassifyInput): ProjectAnalysis {
   const thresholds: RecencyThresholds = { ...DEFAULT_RECENCY_THRESHOLDS, ...(input.thresholds ?? {}) };
   const pins = new Set((input.pins ?? []).map((pin) => canonicalizePath(pin).toLowerCase()));
 
+  const builds = findBuildFolders({
+    tree: input.tree,
+    markers: input.markers,
+    probe: input.probe,
+    minBytes: input.minBuildBytes,
+  });
+  const buildFolders = new Set(
+    builds.flatMap((unit) => unit.folders.map((folder) => canonicalizePath(folder.path).toLowerCase())),
+  );
+  // Packages inside a build folder go with it. Listed on their own as well, their size would count twice.
+  const isBuilt = (path: string): boolean => {
+    if (buildFolders.size === 0) return false;
+    for (const key of ancestorKeys(path)) if (buildFolders.has(key)) return true;
+    return false;
+  };
+
   const projects = [
-    ...units.map((unit) => classifyUnit(unit, input, now, thresholds, pins)),
-    ...orphans.map((orphan) => classifyOrphan(orphan, input, pins)),
+    ...units.filter((unit) => !isBuilt(unit.root)).map((unit) => classifyUnit(unit, input, now, thresholds, pins)),
+    ...orphans.filter((orphan) => !isBuilt(orphan.path)).map((orphan) => classifyOrphan(orphan, input, pins)),
+    ...builds.map((unit) => classifyBuildUnit(unit, input, now, thresholds, pins)),
   ];
   projects.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   return { projects };
@@ -48,21 +67,12 @@ function classifyUnit(
   pins: Set<string>,
 ): ProjectRecord {
   const manager = resolveManager(unit);
-  const installedSoftware = isInstalledSoftwarePath(unit.root);
-  const restorability: Restorability = installedSoftware
-    ? { grade: 'not-offered', reasons: [INSTALLED_SOFTWARE_REASON], restoreCommand: null }
-    : isInsideAny(unit.root, input.tempFolders ?? [])
-      ? { grade: 'not-offered', reasons: [TEMP_FOLDER_REASON], restoreCommand: null }
-      : resolveRestorability(unit, input.probe, manager);
-  if (restorability.grade !== 'not-offered' && holdsToolFiles(unit.root, unit.nodeModules, input.userProfile)) {
-    restorability.grade = 'yellow';
-    restorability.reasons.unshift(TOOL_FILES_REASON);
-  }
-  const activity = computeActivity(unit, input.tree, input.probe);
+  const restorability = gradeForPlace(unit.root, unit.nodeModules, input, () =>
+    resolveRestorability(unit, input.probe, manager),
+  );
+  const activity = computeActivity(unit.root, [join(unit.root, 'package.json')], input.tree, input.probe);
   const recency = recencyOf(activity, now, thresholds);
-  const pinned = pins.has(canonicalizePath(unit.root).toLowerCase());
-  const external = input.isExternal?.(unit.root) ?? false;
-  const globalInstallRoot = isUnderAnyRoot(unit.root, input.globalInstallRoots);
+  const place = placeOf(unit.root, input, pins);
   const bytes = unit.nodeModules.reduce((sum, entry) => sum + entry.bytes, 0);
 
   const evidence: string[] = [
@@ -72,30 +82,89 @@ function classifyUnit(
     ...restorability.reasons,
   ];
   if (unit.pnp) evidence.push('Yarn Plug\u2019n\u2019Play detected');
-  if (pinned) evidence.push('pinned by user — never suggested');
-  if (external) evidence.push('external drive — not offered in MVP');
-  if (globalInstallRoot) evidence.push(GLOBAL_INSTALL_ROOT_REASON);
+  evidence.push(...place.evidence);
   if (unit.nodeModules.length === 0) evidence.push('node_modules not present');
 
   return {
     path: unit.root,
     name: unit.name,
     kind: unit.monorepo ? 'monorepo' : 'project',
+    type: 'node',
     packageManager: manager.manager,
-    pinned,
+    pinned: place.pinned,
     workspaceCount: unit.workspaceCount,
     nodeModules: { paths: unit.nodeModules, bytes },
     activity,
     recency,
     restorability,
-    offered:
-      !pinned &&
-      !external &&
-      !globalInstallRoot &&
-      restorability.grade !== 'not-offered' &&
-      unit.nodeModules.length > 0,
+    offered: place.open && restorability.grade !== 'not-offered' && unit.nodeModules.length > 0,
     evidence,
   };
+}
+
+function classifyBuildUnit(
+  unit: BuildUnit,
+  input: ClassifyInput,
+  now: number,
+  thresholds: RecencyThresholds,
+  pins: Set<string>,
+): ProjectRecord {
+  const restorability = gradeForPlace(unit.root, unit.folders, input, () => gradeBuildUnit(unit, input.probe));
+  const activity = computeActivity(unit.root, unit.projectFiles, input.tree, input.probe);
+  const place = placeOf(unit.root, input, pins);
+  return {
+    path: unit.root,
+    name: unit.name,
+    kind: 'project',
+    type: unit.type,
+    packageManager: 'unknown',
+    pinned: place.pinned,
+    workspaceCount: 0,
+    nodeModules: { paths: unit.folders, bytes: unit.folders.reduce((sum, entry) => sum + entry.bytes, 0) },
+    activity,
+    recency: recencyOf(activity, now, thresholds),
+    restorability,
+    offered: place.open && restorability.grade !== 'not-offered',
+    evidence: [
+      PROJECT_TYPE_LABELS[unit.type],
+      'Project',
+      describeActivity(activity, now),
+      ...restorability.reasons,
+      ...place.evidence,
+    ],
+  };
+}
+
+/** Where a project is decides whether it may be offered at all, whatever its type. */
+function gradeForPlace(
+  root: string,
+  folders: ReadonlyArray<{ path: string }>,
+  input: ClassifyInput,
+  grade: () => Restorability,
+): Restorability {
+  if (isInstalledSoftwarePath(root)) {
+    return { grade: 'not-offered', reasons: [INSTALLED_SOFTWARE_REASON], restoreCommand: null };
+  }
+  if (isInsideAny(root, input.tempFolders ?? [])) {
+    return { grade: 'not-offered', reasons: [TEMP_FOLDER_REASON], restoreCommand: null };
+  }
+  const restorability = grade();
+  if (restorability.grade !== 'not-offered' && holdsToolFiles(root, folders, input.userProfile)) {
+    restorability.grade = 'yellow';
+    restorability.reasons.unshift(TOOL_FILES_REASON);
+  }
+  return restorability;
+}
+
+function placeOf(root: string, input: ClassifyInput, pins: Set<string>) {
+  const pinned = pins.has(canonicalizePath(root).toLowerCase());
+  const external = input.isExternal?.(root) ?? false;
+  const globalInstallRoot = isUnderAnyRoot(root, input.globalInstallRoots);
+  const evidence: string[] = [];
+  if (pinned) evidence.push('pinned by user — never suggested');
+  if (external) evidence.push('external drive — not offered in MVP');
+  if (globalInstallRoot) evidence.push(GLOBAL_INSTALL_ROOT_REASON);
+  return { pinned, open: !pinned && !external && !globalInstallRoot, evidence };
 }
 
 function classifyOrphan(orphan: DiscoveredOrphan, input: ClassifyInput, pins: Set<string>): ProjectRecord {
@@ -125,6 +194,7 @@ function classifyOrphan(orphan: DiscoveredOrphan, input: ClassifyInput, pins: Se
     path: orphan.path,
     name: basename(parentDir),
     kind: 'orphaned-node-modules',
+    type: 'node',
     packageManager: 'unknown',
     pinned,
     workspaceCount: 0,
@@ -240,10 +310,10 @@ function detectPrivateRegistryHosts(unit: DiscoveredUnit, probe: FsProbe): strin
   return sampleRegistryHosts(content).filter((host) => !PUBLIC_REGISTRY_HOSTS.has(host));
 }
 
-function computeActivity(unit: DiscoveredUnit, tree: AggregateTree, probe: FsProbe): ProjectActivity {
-  const files = tree.get(unit.root)?.newestMtimeMs ?? 0;
-  const reflog = probe.stat(join(unit.root, '.git', 'logs', 'HEAD'))?.mtimeMs ?? 0;
-  const manifest = probe.stat(join(unit.root, 'package.json'))?.mtimeMs ?? 0;
+function computeActivity(root: string, projectFiles: string[], tree: AggregateTree, probe: FsProbe): ProjectActivity {
+  const files = tree.get(root)?.newestMtimeMs ?? 0;
+  const reflog = probe.stat(join(root, '.git', 'logs', 'HEAD'))?.mtimeMs ?? 0;
+  const manifest = Math.max(0, ...projectFiles.map((path) => probe.stat(path)?.mtimeMs ?? 0));
 
   let ms = 0;
   let source: ActivitySource = 'unknown';

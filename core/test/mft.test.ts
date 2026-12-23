@@ -189,6 +189,46 @@ describe('scanMft', () => {
     ]);
   });
 
+  it('marks project files under every name they have, but not inside node_modules', () => {
+    const file = (index: number, ...names: Array<[number, string]>) => ({
+      index,
+      size: 2,
+      resident: true,
+      names: names.map(([parent, name]) => ({ parent, name })),
+    });
+    const { markers } = scan({
+      records: [
+        { index: 16, dir: true, names: [{ parent: 5, name: 'app' }] },
+        { index: 17, dir: true, names: [{ parent: 16, name: 'node_modules' }] },
+        file(18, [16, 'CARGO.toml']),
+        file(19, [16, 'App.CsProj']),
+        file(20, [16, '.csproj']),
+        file(21, [16, 'pom.xml']),
+        file(22, [16, 'Build.Gradle.KTS']),
+        file(23, [16, 'requirements.txt']),
+        file(24, [16, 'cargo.toml.bak']),
+        file(25, [16, 'xpom.xml']),
+        file(26, [17, 'Cargo.toml']),
+        // A hard link: the second name is a project file, and so is the one outside node_modules.
+        file(27, [16, 'notes.md'], [16, 'pyproject.toml']),
+        file(28, [17, 'pom.xml'], [16, 'settings.gradle']),
+        { index: 29, dir: true, names: [{ parent: 16, name: 'x.csproj' }] },
+        { ...file(30, [5, 'pom.xml']), reparse: true },
+      ],
+    });
+    expect(markers.map((marker) => `${marker.kind}:${marker.path}`).sort()).toEqual([
+      'cargo-toml:X:\\app\\CARGO.toml',
+      'csproj:X:\\app\\.csproj',
+      'csproj:X:\\app\\App.CsProj',
+      'gradle-build:X:\\app\\Build.Gradle.KTS',
+      'gradle-build:X:\\app\\settings.gradle',
+      'node-modules:X:\\app\\node_modules',
+      'pom-xml:X:\\app\\pom.xml',
+      'pyproject:X:\\app\\pyproject.toml',
+      'pyproject:X:\\app\\requirements.txt',
+    ]);
+  });
+
   it('reports notable files and cache tags with the walker semantics', () => {
     const mb = 1024 * 1024;
     const { result, markers } = scan(

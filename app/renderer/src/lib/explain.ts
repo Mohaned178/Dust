@@ -194,6 +194,17 @@ export interface ExplainInput {
   recovery?: { kind: 'regenerate' | 'junk'; text: string };
 }
 
+/** Rust, .NET, Java and Python folders come from the same rule as node_modules, but are not all packages. */
+export function isBuildFolder(path: string): boolean {
+  return leafOf(path).toLowerCase() !== 'node_modules';
+}
+
+const BUILD_FOLDER = {
+  title: 'Project build folder',
+  what: 'Files that building or setting up a software project made.',
+  after: 'The project has to be built or set up again. That can take a while and may need the internet.',
+};
+
 export function explain({ path, about, grade, owner, recovery }: ExplainInput): Explanation {
   if (about === undefined || !Object.hasOwn(COPY, about.kind)) return UNKNOWN;
   const copy = COPY[about.kind];
@@ -205,6 +216,9 @@ export function explain({ path, about, grade, owner, recovery }: ExplainInput): 
   };
   const text = { title: copy.title, what: copy.what(names), after: copy.after(names), comesBack: copy.comesBack };
   if (about.kind !== 'node-modules') return text;
+  if (isBuildFolder(path)) {
+    return { ...BUILD_FOLDER, comesBack: recovery?.kind === 'junk' ? 'No' : grade === 'safe' ? 'Yes' : 'Probably' };
+  }
   if (recovery?.kind === 'junk') {
     return { ...text, comesBack: 'No', after: 'Dust found no list of packages, so they cannot be installed again.' };
   }
@@ -217,6 +231,7 @@ const LISTED_BY_NAME = new Set<AboutKind>(['named-cache', 'large-temp', 'large-l
 /** The short name of an item in a list. */
 export function itemTitle(path: string, about: MatchAbout | undefined): string {
   if (about === undefined || !Object.hasOwn(COPY, about.kind) || LISTED_BY_NAME.has(about.kind)) return leafOf(path);
+  if (about.kind === 'node-modules' && isBuildFolder(path)) return BUILD_FOLDER.title;
   return COPY[about.kind].title;
 }
 

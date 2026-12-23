@@ -8,6 +8,10 @@ export function projectNameOf(path: string): string {
   return basename(path).toLowerCase() === 'node_modules' ? basename(dirname(path)) : basename(path);
 }
 
+export function projectIdOf(entry: ProjectRecord): string {
+  return `${entry.path}|${entry.type ?? 'node'}`;
+}
+
 export function toDevProjects(projects: ProjectRecord[], pins: readonly string[]): DevProject[] {
   const pinned = new Set(pins.map(canonicalKey));
   return projects.map((entry) => {
@@ -18,6 +22,8 @@ export function toDevProjects(projects: ProjectRecord[], pins: readonly string[]
       ? { grade: 'not-offered', reasons: [INSTALLED_SOFTWARE_REASON], restoreCommand: null }
       : entry.restorability;
     return {
+      id: projectIdOf(entry),
+      type: entry.type ?? 'node',
       path: entry.path,
       name: entry.name,
       kind: entry.kind,

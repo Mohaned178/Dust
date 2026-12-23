@@ -21,6 +21,11 @@
 //!               links u32, errors u32
 //!   3 package   a package.json; flag: 16 wide name; name as for enter
 //!   4 cache tag a CACHEDIR.TAG; the same fields
+//!   5 cargo     a Cargo.toml; the same fields
+//!   6 csproj    a *.csproj; the same fields
+//!   7 pom       a pom.xml; the same fields
+//!   8 gradle    a build.gradle(.kts) or settings.gradle(.kts); the same fields
+//!   9 pyproject a pyproject.toml or requirements.txt; the same fields
 //!
 //! Input: "DUSTREQ1", then the root, the excluded names and the excluded
 //! paths. A text is a unit count u32 and UTF-16; a list is a count u32 and its
@@ -32,7 +37,7 @@ use crate::scan::{Area, Finished};
 use crate::tree::{FileMarker, Node, Tree, GIT_MARKER, HAS_FILE_MARKERS, NODE_MODULES_MARKER, NONE, PARTIAL};
 use std::io::{self, Read, Write};
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 const FRAME_PROGRESS: u8 = 1;
 const FRAME_TREE: u8 = 2;
 const FRAME_END: u8 = 3;
@@ -41,6 +46,11 @@ const OP_ENTER: u8 = 1;
 const OP_LEAVE: u8 = 2;
 const OP_PACKAGE: u8 = 3;
 const OP_CACHEDIR_TAG: u8 = 4;
+const OP_CARGO: u8 = 5;
+const OP_CSPROJ: u8 = 6;
+const OP_POM: u8 = 7;
+const OP_GRADLE: u8 = 8;
+const OP_PYPROJECT: u8 = 9;
 /// Frames end soon after this size. One path is at most 64 KB more.
 const FRAME_BYTES: usize = 64 * 1024 - 1024;
 const MAX_REQUEST_UNITS: u32 = 4 * 1024 * 1024;
@@ -201,6 +211,11 @@ impl<W: Write> Output<W> {
                 let op = match kind {
                     FileMarker::PackageJson => OP_PACKAGE,
                     FileMarker::CacheDirTag => OP_CACHEDIR_TAG,
+                    FileMarker::CargoToml => OP_CARGO,
+                    FileMarker::Csproj => OP_CSPROJ,
+                    FileMarker::PomXml => OP_POM,
+                    FileMarker::GradleBuild => OP_GRADLE,
+                    FileMarker::Pyproject => OP_PYPROJECT,
                 };
                 self.name(op, name);
             }
@@ -303,6 +318,7 @@ impl<W: Write> Output<W> {
 mod tests {
     use super::*;
     use crate::tree::tests::{sample, utf16};
+    use crate::tree::Listing;
 
     #[test]
     fn converts_times_like_the_typescript_scanner() {
@@ -339,6 +355,38 @@ mod tests {
         let mut huge = b"DUSTREQ1".to_vec();
         huge.extend(u32::MAX.to_le_bytes());
         assert!(read_request(&mut huge.as_slice()).is_err());
+    }
+
+    #[test]
+    fn writes_each_project_file_as_its_own_operation() {
+        let mut tree = Tree::new(0);
+        let mut root = Listing::default();
+        let kinds = [
+            FileMarker::CargoToml,
+            FileMarker::Csproj,
+            FileMarker::PomXml,
+            FileMarker::GradleBuild,
+            FileMarker::Pyproject,
+        ];
+        root.markers.extend(kinds.map(|kind| (kind, utf16("a"))));
+        tree.commit(0, &mut root).unwrap();
+        tree.roll_up();
+        let mut bytes = Vec::new();
+        let result = Finished {
+            tree,
+            notable: vec![],
+            cancelled: false,
+        };
+        Output::start(&mut bytes).unwrap().finish(&result).unwrap();
+        assert_eq!(bytes[8..12], 5u32.to_le_bytes());
+        // The unnamed root, then one operation of four bytes for each file.
+        let ops = &bytes[17 + 3..17 + 3 + 5 * 4];
+        assert_eq!(
+            ops.chunks(4).map(|op| op[0]).collect::<Vec<_>>(),
+            [OP_CARGO, OP_CSPROJ, OP_POM, OP_GRADLE, OP_PYPROJECT]
+        );
+        // The end frame counts them.
+        assert_eq!(bytes[bytes.len() - 33 + 5..][..4], 5u32.to_le_bytes());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 //! the next folder.
 
 use crate::dirinfo::{Entries, Kind};
-use crate::names::{lower_equals_ascii, path_has_segment, Exclusions, FolderExclusions};
+use crate::names::{lower_equals_ascii, path_has_segment, project_file, Exclusions, FolderExclusions};
 use crate::notable::{is_notable, NotableFile, NotableList};
 use crate::tree::{
     ChildName, FileMarker, Listing, Tree, GIT_MARKER, IN_NODE_MODULES, NODE_MODULES_MARKER, TRACK_MTIME,
@@ -266,6 +266,10 @@ impl Scan {
                                     listing.markers.push((FileMarker::PackageJson, name.clone()));
                                 } else if lower_equals_ascii(name, "cachedir.tag") {
                                     listing.markers.push((FileMarker::CacheDirTag, name.clone()));
+                                } else if flags & IN_NODE_MODULES == 0 {
+                                    if let Some(kind) = project_file(name) {
+                                        listing.markers.push((kind, name.clone()));
+                                    }
                                 }
                                 if is_notable(name, entry.size) {
                                     listing.notable.add(NotableFile {

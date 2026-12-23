@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Build folders of Rust, .NET, Java and Python projects** — Developer now lists `target`, `bin`, `obj`, `build`, `.gradle`, `.venv` and `venv` folders next to `node_modules`, with the type of project and the command that rebuilds them. A folder is listed only when its content proves that a build tool made it, never for its name alone. Folders that may also hold something of yours, such as a .NET `bin` folder or finished Android apps, are marked "Check first" and are kept for undo.
+
+### Fixed
+
+- **Cleaning a project no longer includes projects inside it.** Only the folders of the projects you tick are cleaned, and a project you chose to keep stays out even when the one around it is cleaned.
+
 ## [2.1.0] - 2026-12-23
 
 Finds far more to clean, from any app, and starts without administrator rights.

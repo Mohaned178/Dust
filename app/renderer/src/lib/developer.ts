@@ -1,9 +1,17 @@
-import type { DevCleanupState, DevGroup, DevProject } from '../../../src/shared/ipc';
+import type { DevCleanupState, DevGroup, DevProject, ProjectType } from '../../../src/shared/ipc';
 
 export type BandId = DevGroup['id'];
 
 /** The order the groups are shown in, safest first. */
 export const BAND_ORDER: readonly BandId[] = ['dead', 'occasional', 'active', 'orphaned', 'pinned'];
+
+export const TYPE_LABELS: Record<ProjectType, string> = {
+  node: 'Node',
+  rust: 'Rust',
+  dotnet: '.NET',
+  java: 'Java',
+  python: 'Python',
+};
 
 /** Plain names for the groups. How long ago is shown as words, never as a score. */
 export const BANDS: Record<BandId, { title: string; detail: string; blurb: string }> = {
@@ -15,7 +23,7 @@ export const BANDS: Record<BandId, { title: string; detail: string; blurb: strin
   occasional: {
     title: 'Used now and then',
     detail: '31 to 180 days',
-    blurb: 'Rebuilding costs one install when you come back.',
+    blurb: 'Rebuilding costs one install or build when you come back.',
   },
   active: {
     title: 'Used recently',
@@ -48,7 +56,7 @@ export function bytesOf(projects: ReadonlyArray<DevProject>): number {
   return projects.reduce((sum, project) => sum + project.nodeModulesBytes, 0);
 }
 
-/** "Select all safe and unused": unused for 6+ months, offered, not kept, and each rebuilds from its lockfile. */
+/** "Select all safe and unused": unused for 6+ months, offered, not kept, and each rebuilds from its own files. */
 export function recommendedProjects(groups: ReadonlyArray<DevGroup>): DevProject[] {
   return (groups.find((group) => group.id === 'dead')?.projects ?? []).filter(
     (project) => isSelectable(project) && project.grade === 'green',
@@ -79,7 +87,7 @@ export function activitySourceText(project: DevProject): string {
     case 'files':
       return 'From when its files last changed.';
     case 'manifest':
-      return 'From its package.json.';
+      return 'From its project file.';
     default:
       return 'Dust could not tell when it was last used.';
   }
@@ -106,7 +114,10 @@ export function plainReason(reason: string): string {
   if (/no manifest or lockfile/i.test(reason)) return 'Nothing here to rebuild it from.';
   const unsupported = /^(.+?) is not supported/i.exec(reason);
   if (unsupported) return `Dust cannot rebuild ${unsupported[1]} projects yet.`;
-  const sentence = reason.replace(/\s*[—-]?\s*\(?\s*phase \d+\s*\)?/gi, '').trim();
+  const sentence = reason
+    .replace(/\s*[—-]?\s*\(?\s*phase \d+\s*\)?/gi, '')
+    .trim()
+    .replace(/\.+$/, '');
   return sentence.length > 0 ? `${sentence[0]!.toUpperCase()}${sentence.slice(1)}.` : 'Dust does not offer this one.';
 }
 

@@ -5,13 +5,13 @@ import type { Resource } from '../lib/resource';
 
 interface DevStore {
   cleanup: Resource<DevCleanupState>;
-  /** Project folders the user has ticked; it outlives the page being hidden. */
+  /** Ids of the projects the user has ticked; it outlives the page being hidden. */
   selected: ReadonlySet<string>;
   load: (api: DustApi, root: string, force?: boolean) => Promise<void>;
   /** Ticks or unticks these projects. */
-  setSelected: (paths: ReadonlyArray<string>, on: boolean) => void;
+  setSelected: (ids: ReadonlyArray<string>, on: boolean) => void;
   /** Replaces the whole selection. */
-  replaceSelection: (paths: ReadonlyArray<string>) => void;
+  replaceSelection: (ids: ReadonlyArray<string>) => void;
   /** After a clean the old choices no longer describe what is on disk. */
   resetSelection: () => void;
 }
@@ -30,16 +30,16 @@ export const useDevStore = create<DevStore>()((set, get) => ({
       () => api.getDevCleanup(root),
       { force },
     ),
-  setSelected: (paths, on) =>
+  setSelected: (ids, on) =>
     set((state) => {
       const next = new Set(state.selected);
-      for (const path of paths) {
-        if (on) next.add(path);
-        else next.delete(path);
+      for (const id of ids) {
+        if (on) next.add(id);
+        else next.delete(id);
       }
       return { selected: next };
     }),
-  replaceSelection: (paths) => set({ selected: new Set(paths) }),
+  replaceSelection: (ids) => set({ selected: new Set(ids) }),
   resetSelection: () => set({ selected: new Set() }),
 }));
 

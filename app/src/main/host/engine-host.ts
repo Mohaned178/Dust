@@ -128,7 +128,6 @@ import { applyCleanReport, isItemGone } from './cleanup-rows';
 import { withQuickBytes } from './quick-figure';
 import {
   canonicalKey,
-  isUnderAny,
   needsHelper,
   samePath,
   scopeRules,
@@ -141,7 +140,7 @@ import {
 import type { CleanupEnv } from './cleanup';
 import { adminItemResults, withAdminResults } from './admin-clean';
 import type { ElevatedTasks, MachineCleanOutcome } from '../elevated/tasks';
-import { groupDevProjects, projectNameOf, toDevProjects } from './dev-cleanup';
+import { groupDevProjects, projectIdOf, projectNameOf, toDevProjects } from './dev-cleanup';
 import { createDiskShrinker } from './disk-shrink';
 import type { DiskShrinker, DiskTools } from './disk-shrink';
 import { measureDirectories } from './targeted';
@@ -336,6 +335,8 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
   } | null = null;
 
   let recentlyCleaned: RecentlyCleanedProject[] = [];
+  // Project folders cleaned away since the last scan. A saved record can still list one beside folders that remain.
+  const cleanedFolders = new Set<string>();
   const snapshotResultsCache = new WeakMap<SnapshotData, ResultsState>();
   const pendingPlans = new Map<string, PendingPlan>();
   let activeClean: { cleanId: string; stop: AbortController } | null = null;
@@ -640,30 +641,42 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     return summarizeCategories(subtractCategories(baseCategories, report)).reduce((sum, row) => sum + row.bytes, 0);
   }
 
-  function recordRecentlyCleaned(pending: PendingPlan, report: CleanReport): void {
+  function projectsFor(root: string): ProjectRecord[] {
+    if (lastRun !== null && sameRoot(lastRun.root, root)) return lastRun.projects;
+    const loaded = deps.store.load(root);
+    return loaded.kind === 'ok' && sameRoot(loaded.snapshot.root, root) ? loaded.snapshot.projects : [];
+  }
+
+  /** `projects` are the records from before the clean: the clean drops them from the run and the saved scan. */
+  function recordRecentlyCleaned(pending: PendingPlan, report: CleanReport, projects: ProjectRecord[]): void {
     const byProject = new Map<string, RecentlyCleanedProject>();
     for (const item of report.items) {
-      if (item.ruleId !== 'npm-project-modules' || item.deletedBytes <= 0) continue;
-      const projectPath = pending.selection
-        .filter((path) => isUnderAny(item.path, [path]))
-        .sort((a, b) => b.length - a.length)[0];
-      if (projectPath === undefined) continue;
-      const existing = byProject.get(projectPath);
+      if (item.ruleId !== 'npm-project-modules') continue;
+      if (isItemGone(item)) cleanedFolders.add(canonicalKey(item.path));
+      if (item.deletedBytes <= 0) continue;
+      const owner = projects.find((entry) =>
+        entry.nodeModules.paths.some((location) => samePath(location.path, item.path)),
+      );
+      if (owner === undefined) continue;
+      const id = projectIdOf(owner);
+      const existing = byProject.get(id);
       if (existing) {
         existing.bytes += item.deletedBytes;
         continue;
       }
-      byProject.set(projectPath, {
+      byProject.set(id, {
+        id,
+        type: owner.type ?? 'node',
         root: pending.root,
-        path: projectPath,
-        name: projectNameOf(projectPath),
+        path: owner.path,
+        name: projectNameOf(owner.path),
         bytes: item.deletedBytes,
         restoreCommand: item.restoreCommand,
         cleanedAt: report.finishedAt,
       });
     }
     for (const entry of byProject.values()) {
-      recentlyCleaned = [entry, ...recentlyCleaned.filter((row) => !samePath(row.path, entry.path))];
+      recentlyCleaned = [entry, ...recentlyCleaned.filter((row) => row.id !== entry.id)];
     }
   }
 
@@ -734,9 +747,10 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
         results.forEach(reportItem);
         coreReport = withAdminResults(coreReport, results, now());
       }
+      const projects = pending.scope === 'dev' ? projectsFor(pending.root) : [];
       const remaining = applyCleanupEffects(pending, coreReport);
       const report = toCleanReport(pending.plan, pending.scope, pending.root, coreReport, remaining);
-      if (pending.scope === 'dev') recordRecentlyCleaned(pending, report);
+      if (pending.scope === 'dev') recordRecentlyCleaned(pending, report, projects);
       emit({ type: 'cleaned', cleanId: request.cleanId, root: pending.root });
       return { ok: true, report };
     } finally {
@@ -823,9 +837,17 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     }
 
     const cleaned = recentlyCleaned.filter((entry) => sameRoot(entry.root, root));
-    const visible = toDevProjects(projects, pins).filter(
-      (entry) => !cleaned.some((candidate) => samePath(candidate.path, entry.path)),
-    );
+    const remaining = projects.flatMap((entry) => {
+      const { paths, bytes } = entry.nodeModules;
+      const kept = paths.filter((location) => !cleanedFolders.has(canonicalKey(location.path)));
+      if (kept.length === paths.length) return [entry];
+      if (kept.length === 0) return [];
+      const gone = paths
+        .filter((location) => !kept.includes(location))
+        .reduce((sum, location) => sum + location.bytes, 0);
+      return [{ ...entry, nodeModules: { paths: kept, bytes: Math.max(bytes - gone, 0) } }];
+    });
+    const visible = toDevProjects(remaining, pins);
     return { source, root, finishedAt, groups: groupDevProjects(visible), recentlyCleaned: cleaned };
   }
 
@@ -1096,6 +1118,7 @@ export function createEngineHost(deps: EngineHostDeps): EngineHost {
     lastRun = null;
     pendingPlans.clear();
     recentlyCleaned = [];
+    cleanedFolders.clear();
     active = { runId, session, settled };
     emit({ type: 'started', runId, root: target.root, startedAt });
 

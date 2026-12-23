@@ -97,17 +97,14 @@ export function filterRuleMatches(rule: Rule, predicate: ((path: string) => bool
 export function scopeRules(rules: Rule[], scope: CleanScope, paths: readonly string[], env: CleanupEnv): Rule[] {
   if (scope === 'quick') return quickRules(rules, env);
   if (paths.length === 0) return [];
-  if (scope === 'row') {
-    const targets = new Set(paths.map(canonicalKey));
-    return rules.map((rule) => filterRuleMatches(rule, (path) => targets.has(canonicalKey(path))));
-  }
-  const roots = [...paths];
-  return rules.map((rule) => filterRuleMatches(rule, (path) => isUnderAny(path, roots)));
+  // Exact folders only: a project can lie inside another, and ticking the outer one must not take the inner one.
+  const targets = new Set(paths.map(canonicalKey));
+  return rules.map((rule) => filterRuleMatches(rule, (path) => targets.has(canonicalKey(path))));
 }
 
-function recoveryForMatch(match: SnapshotMatch, projects: ProjectRecord[]): Recovery {
+function recoveryForMatch(match: SnapshotMatch, folders: ReadonlyMap<string, ProjectRecord>): Recovery {
   if (match.ruleId === 'npm-project-modules') {
-    const entry = projects.find((candidate) => isUnderAny(match.path, [candidate.path]));
+    const entry = folders.get(canonicalKey(match.path));
     if (entry?.restorability.restoreCommand) {
       return { kind: 'regenerate', command: entry.restorability.restoreCommand };
     }
@@ -120,12 +117,17 @@ export function snapshotRules(snapshot: SnapshotData, pins: readonly string[]): 
   const offered = snapshot.projects.filter(
     (entry) => entry.offered && !pinned.has(canonicalKey(entry.path)) && !isInstalledSoftwarePath(entry.path),
   );
+  const folders = new Map(
+    offered.flatMap((entry) =>
+      entry.nodeModules.paths.map((location) => [canonicalKey(location.path), entry] as const),
+    ),
+  );
 
   const byRuleId = new Map<string, SnapshotMatch[]>();
   for (const match of snapshot.matches) {
     // From another version of Dust. What this version does not know, it does not clean.
     if (!isCategoryId(match.category)) continue;
-    if (match.ruleId === 'npm-project-modules' && !offered.some((entry) => isUnderAny(match.path, [entry.path]))) {
+    if (match.ruleId === 'npm-project-modules' && !folders.has(canonicalKey(match.path))) {
       continue;
     }
     const entries = byRuleId.get(match.ruleId) ?? [];
@@ -146,7 +148,7 @@ export function snapshotRules(snapshot: SnapshotData, pins: readonly string[]): 
           path: entry.path,
           bytes: entry.bytes,
           grade: entry.grade,
-          recovery: recoveryForMatch(entry, offered),
+          recovery: recoveryForMatch(entry, folders),
           evidence: entry.evidence,
           about: entry.about,
           adminRequired: entry.adminRequired,

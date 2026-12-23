@@ -5,11 +5,20 @@ import { useDialogs } from '../../app/dialogs';
 import { useNavStore } from '../../app/nav';
 import { useStartScan } from '../../app/useStartScan';
 import { useApi } from '../../lib/api';
-import { BANDS, bytesOf, isSelectable, orderedGroups, recommendedProjects, totalFreed } from '../../lib/developer';
+import {
+  BANDS,
+  TYPE_LABELS,
+  bytesOf,
+  isSelectable,
+  orderedGroups,
+  recommendedProjects,
+  totalFreed,
+} from '../../lib/developer';
 import type { BandId, ListItem } from '../../lib/developer';
 import { formatBytes, formatCount } from '../../lib/format';
 import { useDashboardStore } from '../../stores/dashboard';
 import { useDevStore } from '../../stores/dev';
+import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
 import { Card } from '../../ui/Card';
 import { CopyLine } from '../../ui/CopyLine';
@@ -72,7 +81,7 @@ export function DeveloperPage() {
 
   // Only projects that are still offered count, so a stale tick from before a refresh never reaches the plan.
   const chosen = useMemo(
-    () => projects.filter((project) => isSelectable(project) && selected.has(project.path)),
+    () => projects.filter((project) => isSelectable(project) && selected.has(project.id)),
     [projects, selected],
   );
   const chosenBytes = bytesOf(chosen);
@@ -89,7 +98,7 @@ export function DeveloperPage() {
       }
       const maxBytes = group.projects.reduce((max, project) => Math.max(max, project.nodeModulesBytes), 0);
       for (const project of group.projects) {
-        out.push({ kind: 'project', key: project.path.toLowerCase(), project, maxBytes });
+        out.push({ kind: 'project', key: project.id.toLowerCase(), project, maxBytes });
       }
     }
     return out;
@@ -118,7 +127,7 @@ export function DeveloperPage() {
   );
 
   const setMany = useCallback(
-    (paths: ReadonlyArray<string>, on: boolean) => useDevStore.getState().setSelected(paths, on),
+    (ids: ReadonlyArray<string>, on: boolean) => useDevStore.getState().setSelected(ids, on),
     [],
   );
 
@@ -135,7 +144,12 @@ export function DeveloperPage() {
           setProblem(result.message);
           return;
         }
-        if (pinned) useDevStore.getState().setSelected([project.path], false);
+        // Keeping is by folder, so it covers every type of project in it.
+        if (pinned) {
+          const list = useDevStore.getState().cleanup.data?.groups.flatMap((group) => group.projects) ?? [];
+          const ids = list.filter((entry) => entry.path === project.path).map((entry) => entry.id);
+          useDevStore.getState().setSelected(ids, false);
+        }
         reload();
         toast({
           title: pinned ? `${project.name} will be kept` : `${project.name} can be cleaned again`,
@@ -152,8 +166,9 @@ export function DeveloperPage() {
   const review = () => {
     if (root === null || chosen.length === 0) return;
     openCleanDialog(dialogs, {
-      title: 'Clean project dependencies',
-      request: { scope: 'dev', root, paths: chosen.map((project) => project.path) },
+      title: 'Clean project folders',
+      // The folders themselves: a project inside a ticked one is only cleaned when it is ticked too.
+      request: { scope: 'dev', root, paths: [...new Set(chosen.flatMap((project) => project.nodeModulesPaths))] },
     });
   };
 
@@ -169,8 +184,8 @@ export function DeveloperPage() {
         <ProjectRow
           project={item.project}
           maxBytes={item.maxBytes}
-          selected={selected.has(item.project.path)}
-          onToggle={(path) => useDevStore.getState().setSelected([path], !selected.has(path))}
+          selected={selected.has(item.project.id)}
+          onToggle={(id) => useDevStore.getState().setSelected([id], !selected.has(id))}
           onPin={(project, pinned) => void setPin(project, pinned)}
         />
       );
@@ -186,7 +201,7 @@ export function DeveloperPage() {
         item.kind === 'group'
           ? `${BANDS[item.group.id].title}, ${item.group.projects.length} ${item.group.projects.length === 1 ? 'project' : 'projects'}`
           : item.kind === 'project'
-            ? `${item.project.name}, ${formatBytes(item.project.nodeModulesBytes)}`
+            ? `${item.project.name}, ${TYPE_LABELS[item.project.type]}, ${formatBytes(item.project.nodeModulesBytes)}`
             : undefined,
       tabIndex: item.key === tabStopKey ? 0 : -1,
       'data-key': item.key,
@@ -204,7 +219,7 @@ export function DeveloperPage() {
       const item = items[index];
       if (item === undefined) return false;
       if (item.kind === 'group') {
-        const selectable = item.group.projects.filter(isSelectable).map((project) => project.path);
+        const selectable = item.group.projects.filter(isSelectable).map((project) => project.id);
         if (event.key === 'ArrowRight') {
           if (!item.expanded) toggleGroup(item.group.id, true);
           else moveTo(index + 1);
@@ -219,7 +234,7 @@ export function DeveloperPage() {
           return true;
         }
         if (event.key === ' ' && selectable.length > 0) {
-          setMany(selectable, !selectable.every((path) => selected.has(path)));
+          setMany(selectable, !selectable.every((id) => selected.has(id)));
           return true;
         }
         return false;
@@ -233,7 +248,7 @@ export function DeveloperPage() {
           return true;
         }
         if ((event.key === ' ' || event.key === 'Enter') && isSelectable(item.project)) {
-          setMany([item.project.path], !selected.has(item.project.path));
+          setMany([item.project.id], !selected.has(item.project.id));
           return true;
         }
       }
@@ -298,7 +313,7 @@ export function DeveloperPage() {
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <Card className="flex flex-col gap-4 p-6">
             <div>
-              <h2 className="text-body font-semibold text-ink-2">node_modules on this drive</h2>
+              <h2 className="text-body font-semibold text-ink-2">Build folders and packages on this drive</h2>
               <p className="mt-1">
                 <span className="text-hero font-semibold tabular-nums">{formatBytes(totalBytes)}</span>{' '}
                 <span className="text-body text-ink-2">
@@ -307,7 +322,11 @@ export function DeveloperPage() {
               </p>
             </div>
             {totalBytes > 0 ? (
-              <UsageBar segments={bands} totalBytes={totalBytes} label="node_modules by when they were last used" />
+              <UsageBar
+                segments={bands}
+                totalBytes={totalBytes}
+                label="Build folders and packages by when they were last used"
+              />
             ) : null}
           </Card>
           <Card className="flex flex-col gap-3 p-6">
@@ -319,12 +338,12 @@ export function DeveloperPage() {
                   {recommended.length === 1 ? 'project' : 'projects'}
                 </p>
                 <p className="text-body text-ink-2">
-                  Not used for 6 months or more, and each one rebuilds from its lockfile.
+                  Not used for 6 months or more, and each one rebuilds from its own files.
                 </p>
                 <Button
                   variant="primary"
                   className="mt-auto self-start"
-                  onClick={() => useDevStore.getState().replaceSelection(recommended.map((project) => project.path))}
+                  onClick={() => useDevStore.getState().replaceSelection(recommended.map((project) => project.id))}
                 >
                   Select all safe and unused
                 </Button>
@@ -346,7 +365,10 @@ export function DeveloperPage() {
           <h2 className="text-subtitle">Projects</h2>
           <Card className="overflow-hidden">
             {items.length === 0 ? (
-              <EmptyState title="No projects found" description="The scan did not find any node_modules folders." />
+              <EmptyState
+                title="No projects found"
+                description="The scan did not find any projects with packages or build folders."
+              />
             ) : (
               <div ref={roving.containerRef} onKeyDown={onKeyDown} className="h-[56vh] min-h-80">
                 <VirtualList
@@ -375,10 +397,13 @@ export function DeveloperPage() {
               </summary>
               <ul className="divide-y divide-border border-t border-border">
                 {state.recentlyCleaned.map((entry) => (
-                  <li key={entry.path} className="flex flex-col gap-1 px-4 py-3">
+                  <li key={entry.id} className="flex flex-col gap-1 px-4 py-3">
                     <div className="flex items-baseline justify-between gap-3">
-                      <span className="truncate text-body font-semibold" title={entry.path}>
-                        {entry.name}
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-body font-semibold" title={entry.path}>
+                          {entry.name}
+                        </span>
+                        <Badge>{TYPE_LABELS[entry.type]}</Badge>
                       </span>
                       <span className="shrink-0 text-caption text-ink-2">
                         {formatBytes(entry.bytes)} freed · <RelativeTime ms={entry.cleanedAt} />
@@ -404,10 +429,10 @@ export function DeveloperPage() {
         subtitle={
           state !== null && state.source !== 'empty' && root !== null ? (
             <>
-              Old project dependencies on {root} · checked <RelativeTime ms={state.finishedAt} />
+              Old packages and build folders on {root} · checked <RelativeTime ms={state.finishedAt} />
             </>
           ) : (
-            'Reclaim space from project dependencies you no longer use.'
+            'Free space from projects you no longer use.'
           )
         }
         actions={
